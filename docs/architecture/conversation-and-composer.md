@@ -28,10 +28,16 @@ carrier and bank senders it was the first thing on screen every single time.
 Answering a question and being asked it again is the definition of nagging;
 Google Messages asks once per conversation.
 
-The banner is still withheld until `_contactResolved` (a chat opened from a
-notification starts with nothing but the number, and asking «هرزنامه است؟»
-about a saved contact for the first frames is the bug that guard exists for),
-and reporting dismisses it too — both answers are answers.
+The banner waits for `_contactResolved` and the saved dismissal. A chat opened
+from a notification starts with the number alone, so contact resolution keeps
+the banner off saved contacts. Reporting also dismisses the banner.
+
+The banner subscribes to `MessagesLoaded` for its own `threadId`, just like
+the message list. A contact lookup can finish before the first received SMS
+loads. In that order, reading the bloc once during the parent build let the
+message appear while the banner stayed hidden until an unrelated rebuild.
+The subscription also updates the banner when the first SMS arrives in an
+already open conversation.
 
 ### Links inside a message
 

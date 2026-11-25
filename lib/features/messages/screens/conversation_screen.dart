@@ -270,19 +270,16 @@ class _ConversationScreenState extends State<ConversationScreen>
   }
 
   /// «نه» is remembered across visits — see [SpamPromptStore].
-  ///
-  /// Read here rather than in the banner's `build`: the answer is already in
-  /// memory after the first conversation of the session, and on the very first
-  /// one the banner is withheld anyway until `_contactResolved`, so the store
-  /// lands well before anything could flash.
   Future<void> _restoreSpamPromptDismissal() async {
     if (_isGroup) return;
-    if (SpamPromptStore.cached == null) await SpamPromptStore.load();
-    if (!mounted) return;
-    final dismissed = SpamPromptStore.isDismissed(widget.threadId);
-    if (dismissed && !_spamPromptDismissed) {
-      setState(() => _spamPromptDismissed = true);
+    final cached = SpamPromptStore.cached;
+    if (cached != null) {
+      _spamPromptDismissed = cached.contains(widget.threadId);
+      return;
     }
+    final dismissed = await SpamPromptStore.load();
+    if (!mounted) return;
+    setState(() => _spamPromptDismissed = dismissed.contains(widget.threadId));
   }
 
   /// Re-reads the group behind this thread.
@@ -800,7 +797,12 @@ class _ConversationScreenState extends State<ConversationScreen>
             child: Column(
               children: [
                 _buildGroupNotice(context),
-                _buildSpamPrompt(context),
+                BlocBuilder<MessageBloc, MessageState>(
+                  // The first SMS can load after contact resolution. Refresh
+                  // the prompt when this conversation's own page arrives.
+                  buildWhen: (_, state) => _isMine(state),
+                  builder: _buildSpamPrompt,
+                ),
                 Expanded(
                   child: PinchTextScale(
                     scale: context.select<SettingsBloc, double>(
@@ -953,7 +955,8 @@ class _ConversationScreenState extends State<ConversationScreen>
   // used to be the latter, which meant the banner returned on every single
   // entry to the chat no matter how many times it had been answered.
 
-  bool _spamPromptDismissed = false;
+  // Null while the saved answer is being restored.
+  bool? _spamPromptDismissed;
 
   /// Answers «نه» — for good, not for this visit.
   void _dismissSpamPrompt() {
@@ -961,7 +964,7 @@ class _ConversationScreenState extends State<ConversationScreen>
     unawaited(SpamPromptStore.dismiss(widget.threadId));
   }
 
-  Widget _buildSpamPrompt(BuildContext context) {
+  Widget _buildSpamPrompt(BuildContext context, MessageState state) {
     // A group has no sender to report and no number to block — the members are
     // people the user picked themselves.
     if (_isGroup) return const SizedBox.shrink();
@@ -971,7 +974,7 @@ class _ConversationScreenState extends State<ConversationScreen>
     // guard exists for.
     if (!_contactResolved ||
         _hasName ||
-        _spamPromptDismissed ||
+        _spamPromptDismissed != false ||
         _selectionMode) {
       return const SizedBox.shrink();
     }
@@ -981,7 +984,6 @@ class _ConversationScreenState extends State<ConversationScreen>
     );
     if (blocked) return const SizedBox.shrink();
 
-    final state = context.read<MessageBloc>().state;
     final received =
         _isMine(state) &&
         (state as MessagesLoaded).messages.any(

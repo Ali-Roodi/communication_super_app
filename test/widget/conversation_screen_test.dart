@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:communication_super_app/features/messages/bloc/message_bloc.dart';
 import 'package:communication_super_app/features/messages/bloc/scheduled_bloc.dart';
@@ -12,6 +16,7 @@ import 'package:communication_super_app/features/messages/repositories/message_r
 import 'package:communication_super_app/features/messages/repositories/scheduled_message_repository.dart';
 import 'package:communication_super_app/features/messages/services/native_scheduled_sms_service.dart';
 import 'package:communication_super_app/features/messages/services/sms_service.dart';
+import 'package:communication_super_app/features/messages/services/spam_prompt_store.dart';
 import 'package:communication_super_app/features/messages/screens/conversation_screen.dart';
 import 'package:communication_super_app/features/messages/screens/widgets/message_bubble.dart';
 import 'package:communication_super_app/features/messages/screens/widgets/scheduled_bubble.dart';
@@ -108,7 +113,13 @@ void main() {
     ).thenAnswer((_) async => const <ScheduledMessage>[]);
   });
 
-  Widget harness() {
+  Widget harness({
+    Widget home = const ConversationScreen(
+      threadId: '09120000000',
+      phoneNumber: '09120000000',
+      contactName: 'علی',
+    ),
+  }) {
     final messageBloc = MessageBloc(
       repository: repo,
       smsService: sms,
@@ -119,23 +130,156 @@ void main() {
       nativeScheduler: _NoopNative(),
       autoDeliver: false,
     )..add(const LoadScheduled());
-    return MaterialApp(
-      home: MultiBlocProvider(
-        providers: [
-          BlocProvider.value(value: messageBloc),
-          BlocProvider.value(value: scheduledBloc),
-          BlocProvider(create: (_) => BlockedNumbersBloc(blockedRepo)),
-          // The composer/bubbles read «پیش‌نمایش خودکار پیوند» from here.
-          BlocProvider(create: (_) => SettingsBloc()),
-        ],
-        child: const ConversationScreen(
-          threadId: '09120000000',
-          phoneNumber: '09120000000',
-          contactName: 'علی',
+    return MultiBlocProvider(
+      providers: [
+        BlocProvider.value(value: messageBloc),
+        BlocProvider.value(value: scheduledBloc),
+        BlocProvider(create: (_) => BlockedNumbersBloc(blockedRepo)),
+        // The composer/bubbles read «پیش‌نمایش خودکار پیوند» from here.
+        BlocProvider(create: (_) => SettingsBloc()),
+      ],
+      child: MaterialApp(home: home),
+    );
+  }
+
+  testWidgets('offers spam reporting when delayed SMS loads on each entry', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    SpamPromptStore.resetForTest();
+    ContactRepository().invalidateCache();
+    addTearDown(ContactRepository().invalidateCache);
+    addTearDown(SpamPromptStore.resetForTest);
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('flutter.baseflow.com/permissions/methods'),
+      (_) async => 1,
+    );
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('com.example.communication_super_app/contact_extras'),
+      (_) async => <Object>[],
+    );
+    messenger.setMockMethodCallHandler(
+      const MethodChannel('com.example.communication_super_app/sim_contacts'),
+      (_) async => <Object>[],
+    );
+    await tester.runAsync(() async {
+      final contact = await ContactRepository().getContactByPhoneNumber(
+        '09120000000',
+      );
+      expect(contact, isNull);
+      expect(ContactRepository.hasNumberIndex, isTrue);
+    });
+
+    await tester.pumpWidget(harness(home: const Scaffold()));
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    final prompt = find.text('گزارش هرزنامه');
+    for (final conversation in [
+      const ConversationScreen(
+        threadId: '09120000000',
+        phoneNumber: '09120000000',
+      ),
+      ConversationScreen.forPhone('09120000000'),
+    ]) {
+      final messages = Completer<List<MessageModel>>();
+      when(
+        () => repo.getMessagesByThread(
+          '09120000000',
+          limit: any(named: 'limit'),
+          offset: any(named: 'offset'),
+          orderDesc: true,
+        ),
+      ).thenAnswer((_) => messages.future);
+
+      unawaited(
+        navigator.push<void>(MaterialPageRoute(builder: (_) => conversation)),
+      );
+      await tester.pump();
+      expect(prompt, findsNothing);
+
+      messages.complete([_msg('m1', at: DateTime(2026, 1, 1))]);
+      await tester.pumpAndSettle();
+      expect(find.byType(MessageBubble), findsOneWidget);
+      expect(prompt, findsOneWidget);
+
+      navigator.pop();
+      await tester.pumpAndSettle();
+    }
+
+    unawaited(
+      navigator.push<void>(
+        MaterialPageRoute(
+          builder: (_) => ConversationScreen.forPhone('09120000000'),
         ),
       ),
     );
-  }
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('نه'));
+    await tester.pumpAndSettle();
+    expect(prompt, findsNothing);
+    navigator.pop();
+    await tester.pumpAndSettle();
+
+    SpamPromptStore.resetForTest();
+    unawaited(
+      navigator.push<void>(
+        MaterialPageRoute(
+          builder: (_) => ConversationScreen.forPhone('09120000000'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(MessageBubble), findsOneWidget);
+    expect(prompt, findsNothing);
+  });
+
+  testWidgets('keeps a picked emoji when the keyboard adds a space', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    when(
+      () => repo.getMessagesByThread(
+        any(),
+        limit: any(named: 'limit'),
+        offset: any(named: 'offset'),
+        orderDesc: true,
+      ),
+    ).thenAnswer((_) async => const []);
+
+    await tester.pumpWidget(harness());
+    await tester.pumpAndSettle();
+    final field = find.byType(TextField);
+    final controller = tester.widget<TextField>(field).controller!;
+    await tester.enterText(field, 'سلام ');
+    await tester.tap(find.byTooltip('ایموجی'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('😀'));
+    await tester.pumpAndSettle();
+
+    const picked = 'سلام 😀';
+    expect(controller.text, picked);
+    expect(
+      controller.selection,
+      TextSelection.collapsed(offset: picked.length),
+    );
+    await tester.tap(find.byTooltip('صفحه‌کلید'));
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.editingState?['text'], picked);
+    expect(
+      tester.testTextInput.editingState?['selectionExtent'],
+      picked.length,
+    );
+
+    const withSpace = '$picked ';
+    tester.testTextInput.updateEditingValue(
+      TextEditingValue(
+        text: withSpace,
+        selection: TextSelection.collapsed(offset: withSpace.length),
+      ),
+    );
+    await tester.pump();
+    expect(controller.text, withSpace);
+  });
 
   testWidgets('renders one bubble per loaded message', (tester) async {
     // Repository returns DESC (newest first); the bloc reverses to chronological.
@@ -159,6 +303,7 @@ void main() {
     expect(find.byType(MessageBubble), findsNWidgets(2));
     expect(find.text('اول'), findsOneWidget);
     expect(find.text('دوم'), findsOneWidget);
+    expect(find.text('گزارش هرزنامه'), findsNothing);
   });
 
   testWidgets('shows the empty placeholder when there are no messages', (
