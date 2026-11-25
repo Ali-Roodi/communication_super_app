@@ -148,10 +148,8 @@ object SmsNotifier {
             }
             val replyIntent = PendingIntent.getBroadcast(
                 context, notifId,
-                Intent(SmsNotificationActionReceiver.ACTION_REPLY)
-                    .setPackage(context.packageName)
+                actionIntent(context, SmsNotificationActionReceiver.ACTION_REPLY, threadId)
                     .putExtra(SmsNotificationActionReceiver.EXTRA_ADDRESS, address)
-                    .putExtra(SmsNotificationActionReceiver.EXTRA_THREAD_ID, threadId)
                     .putExtra(SmsNotificationActionReceiver.EXTRA_NOTIF_ID, notifId),
                 mutableFlags,
             )
@@ -163,9 +161,7 @@ object SmsNotifier {
 
             val markReadIntent = PendingIntent.getBroadcast(
                 context, notifId + 1,
-                Intent(SmsNotificationActionReceiver.ACTION_MARK_READ)
-                    .setPackage(context.packageName)
-                    .putExtra(SmsNotificationActionReceiver.EXTRA_THREAD_ID, threadId)
+                actionIntent(context, SmsNotificationActionReceiver.ACTION_MARK_READ, threadId)
                     .putExtra(SmsNotificationActionReceiver.EXTRA_NOTIF_ID, notifId),
                 piFlags,
             )
@@ -177,10 +173,8 @@ object SmsNotifier {
             // distinct action is what actually keeps the PendingIntents apart.
             val blockIntent = PendingIntent.getBroadcast(
                 context, notifId + 2,
-                Intent(SmsNotificationActionReceiver.ACTION_BLOCK)
-                    .setPackage(context.packageName)
+                actionIntent(context, SmsNotificationActionReceiver.ACTION_BLOCK, threadId)
                     .putExtra(SmsNotificationActionReceiver.EXTRA_ADDRESS, address)
-                    .putExtra(SmsNotificationActionReceiver.EXTRA_THREAD_ID, threadId)
                     .putExtra(SmsNotificationActionReceiver.EXTRA_NOTIF_ID, notifId),
                 piFlags,
             )
@@ -385,9 +379,7 @@ object SmsNotifier {
                 }
                 val undo = PendingIntent.getBroadcast(
                     context, threadId.hashCode() + 3,
-                    Intent(SmsNotificationActionReceiver.ACTION_UNDO_BLOCK)
-                        .setPackage(context.packageName)
-                        .putExtra(SmsNotificationActionReceiver.EXTRA_THREAD_ID, threadId)
+                    actionIntent(context, SmsNotificationActionReceiver.ACTION_UNDO_BLOCK, threadId)
                         .putExtra(
                             SmsNotificationActionReceiver.EXTRA_BLOCKED_ROW_ID,
                             insertedRowId,
@@ -424,6 +416,14 @@ object SmsNotifier {
             Log.e(TAG, "Failed to post block failure: ${e.message}")
         }
     }
+
+    // PendingIntent matching ignores extras. Include the full thread tag in
+    // the data URI so a hash collision cannot redirect an action to another card.
+    private fun actionIntent(context: Context, action: String, threadId: String): Intent =
+        Intent(context, SmsNotificationActionReceiver::class.java)
+            .setAction(action)
+            .setData(Uri.fromParts("hamrasan-sms-thread", threadId, null))
+            .putExtra(SmsNotificationActionReceiver.EXTRA_THREAD_ID, threadId)
 
     /** Dismisses every posted SMS notification tagged with [threadId]. */
     fun cancelThread(context: Context, threadId: String) {
