@@ -19,6 +19,9 @@ flutter test             # Run all tests
 flutter test test/widget_test.dart  # Run a single test file
 ```
 
+Android builds with Flutter 3.50 use Gradle 9.5.0, Android Gradle Plugin
+9.3.1, and the Kotlin Gradle Plugin 2.4.20.
+
 ## Where the detail lives
 
 This file holds what applies wherever you are working. The per-area notes below are
