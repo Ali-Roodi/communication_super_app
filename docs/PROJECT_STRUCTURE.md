@@ -115,8 +115,10 @@ conversations, the key bank, hidden contacts and intruder photos. See
 `architecture/editions.md`.
 
 Build 203 went to the mentor, so a schema change raises the version and adds
-an `onUpgrade` step that keeps every row. `secure.db` is at version 2 (the
-first upgrade, `sm_messages.sim`); the main database is still at version 1.
+an `onUpgrade` step that keeps existing data. Version 2 added
+`sm_messages.sim`. Version 3 adds `sm_delete_controls`,
+`sm_messages.delete_pending`, and `sg_deliveries.deleted` for confirmed
+deletion. The main database is still at version 1.
 
 ## Naming conventions
 

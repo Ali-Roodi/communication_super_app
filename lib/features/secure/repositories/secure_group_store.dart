@@ -622,7 +622,7 @@ class SecureGroupStore {
              m.delete_after_seen, m.seen_at, m.ttl, m.sid AS m_sid,
              m.counter AS m_counter
         FROM sg_deliveries d JOIN sg_messages m ON m.id = d.message_id
-       WHERE d.phone = ? AND d.status = ?
+       WHERE d.phone = ? AND d.status = ? AND d.deleted = 0
        ORDER BY m.timestamp, m.rowid
       ''',
       [phone, SecureMessageStatus.queued.name],
@@ -705,13 +705,13 @@ class SecureGroupStore {
     final rows = await db.query(
       'sg_deliveries',
       columns: ['phone'],
-      where: 'message_id = ? AND status = ?',
+      where: 'message_id = ? AND status = ? AND deleted = 0',
       whereArgs: [messageId, SecureMessageStatus.failed.name],
     );
     await db.update(
       'sg_deliveries',
       {'status': SecureMessageStatus.queued.name, 'sid': null, 'counter': null},
-      where: 'message_id = ? AND status = ?',
+      where: 'message_id = ? AND status = ? AND deleted = 0',
       whereArgs: [messageId, SecureMessageStatus.failed.name],
     );
     return [for (final r in rows) r['phone'] as String];
@@ -771,30 +771,91 @@ class SecureGroupStore {
       where: 'sender = ? AND sid = ? AND counter = ?',
       whereArgs: [sender, sid, counter],
     );
-    return rows.first['group_id'] as String;
+    final groupId = rows.first['group_id'] as String;
+    await txn.rawUpdate(
+      '''
+      UPDATE sg_groups SET unread = (
+        SELECT COUNT(*) FROM sg_messages
+        WHERE group_id = ? AND sender IS NOT NULL AND seen_at IS NULL
+      ) WHERE id = ?
+    ''',
+      [groupId, groupId],
+    );
+    return groupId;
   }
 
-  Future<void> deleteMessage(String id) => db.transaction((txn) async {
+  Future<void> deleteMessage(String id) =>
+      db.transaction((txn) => _deleteMessage(txn, id));
+
+  Future<void> _deleteMessage(cipher.DatabaseExecutor txn, String id) async {
     await txn.delete('sg_deliveries', where: 'message_id = ?', whereArgs: [id]);
     await txn.delete('sg_messages', where: 'id = ?', whereArgs: [id]);
-  });
+  }
+
+  Future<bool> confirmEphemeralDeletion(
+    cipher.DatabaseExecutor txn,
+    String phone,
+    int sid,
+    int counter,
+  ) async {
+    final rows = await txn.rawQuery(
+      '''
+      SELECT d.message_id FROM sg_deliveries d
+      JOIN sg_messages m ON m.id = d.message_id
+      WHERE d.phone = ? AND d.sid = ? AND d.counter = ? AND d.deleted = 0
+        AND m.sender IS NULL AND m.delete_after_seen = 1
+    ''',
+      [phone, sid, counter],
+    );
+    for (final row in rows) {
+      final id = row['message_id'] as String;
+      await txn.update(
+        'sg_deliveries',
+        {'deleted': 1},
+        where: 'message_id = ? AND phone = ?',
+        whereArgs: [id, phone],
+      );
+      final remaining = await txn.query(
+        'sg_deliveries',
+        columns: ['phone'],
+        where: 'message_id = ? AND deleted = 0',
+        whereArgs: [id],
+        limit: 1,
+      );
+      if (remaining.isEmpty) await _deleteMessage(txn, id);
+    }
+    return rows.isNotEmpty;
+  }
 
   /// Stamps incoming messages of [groupId] as shown; returns them.
   Future<List<SecureGroupMessage>> markShown(String groupId, int now) =>
       db.transaction((txn) async {
+        const filter =
+            'group_id = ? AND sender IS NOT NULL AND seen_at IS NULL '
+            'AND delete_after_seen = 0';
         final rows = await txn.query(
           'sg_messages',
-          where: 'group_id = ? AND sender IS NOT NULL AND seen_at IS NULL',
+          where: filter,
           whereArgs: [groupId],
         );
         await txn.update(
           'sg_messages',
           {'seen_at': now},
-          where: 'group_id = ? AND sender IS NOT NULL AND seen_at IS NULL',
+          where: filter,
           whereArgs: [groupId],
         );
         return [for (final r in rows) _message(r, null)];
       });
+
+  Future<void> markEphemeralShown(String groupId, String id, int now) =>
+      db.update(
+        'sg_messages',
+        {'seen_at': now},
+        where:
+            'group_id = ? AND id = ? AND sender IS NOT NULL '
+            'AND delete_after_seen = 1 AND seen_at IS NULL',
+        whereArgs: [groupId, id],
+      );
 
   /// Received messages of [groupId], newest counter per sender and session —
   /// what one «دیده شد» per sender covers.
@@ -819,11 +880,17 @@ class SecureGroupStore {
     ];
   }
 
-  Future<int> deleteSeenEphemeral(String groupId) => db.delete(
-    'sg_messages',
-    where:
-        'group_id = ? AND sender IS NOT NULL AND delete_after_seen = 1 '
-        'AND seen_at IS NOT NULL',
-    whereArgs: [groupId],
-  );
+  Future<List<SecureGroupMessage>> seenEphemeral(
+    cipher.DatabaseExecutor txn,
+    String? groupId,
+  ) async => [
+    for (final row in await txn.query(
+      'sg_messages',
+      where:
+          'sender IS NOT NULL AND delete_after_seen = 1 AND seen_at IS NOT NULL'
+          '${groupId == null ? '' : ' AND group_id = ?'}',
+      whereArgs: groupId == null ? null : [groupId],
+    ))
+      _message(row, null),
+  ];
 }

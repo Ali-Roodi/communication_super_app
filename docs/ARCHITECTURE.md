@@ -101,6 +101,10 @@ the hidden phonebook, the device check, intruder photos, cover text — is in
   and a two-part handshake, a background ML-KEM-768 upgrade, a per-direction
   ratchet with AES-256-GCM, the `#E:` wire format, cover text. Stateless over the
   `sms_crypto` channel; state lives in `secure.db`. Pinned by golden vectors.
+- **Encrypted SMS delivery** — Android assembles multipart SMS and stores the
+  ciphertext before announcing it. Channel setup has its own notification.
+  `SecureMessagesBloc` refreshes the queue on a notification tap, and
+  `SecureMessenger` persists deletion controls in `secure.db`.
 - **SIMs** — `SimRegistry` holds the one SIM rule for calls; Dart only asks it.
 - **Contacts** — `flutter_contacts` for the ordinary work; `contacts/` in Kotlin
   for what it cannot do: SIM cards, labels, linking, and `.vcf` files through the

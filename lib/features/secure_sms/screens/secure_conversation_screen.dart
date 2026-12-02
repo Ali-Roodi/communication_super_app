@@ -2,10 +2,12 @@ import 'dart:async';
 import 'package:communication_super_app/core/widgets/infinite_scroll.dart';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'package:communication_super_app/core/edition/app_edition.dart';
+import 'package:communication_super_app/core/navigation/app_route_observer.dart';
 import 'package:communication_super_app/core/sim/sim_card.dart';
 import 'package:communication_super_app/core/sim/sim_service.dart';
 import 'package:communication_super_app/core/sim/widgets/sim_picker.dart';
@@ -47,7 +49,8 @@ const _noAnswerAfter = Duration(minutes: 2);
 /// What the conversation screen says about its secure channel.
 enum _Channel { none, connecting, requestFailed, noAnswer }
 
-class _SecureConversationScreenState extends State<SecureConversationScreen> {
+class _SecureConversationScreenState extends State<SecureConversationScreen>
+    with RouteAware {
   final _controller = TextEditingController();
   late final SecureMessagesBloc _bloc;
   SecureExpiry _expiry = SecureExpiry.none;
@@ -60,15 +63,34 @@ class _SecureConversationScreenState extends State<SecureConversationScreen> {
   void initState() {
     super.initState();
     _bloc = context.read<SecureMessagesBloc>();
-    _bloc.add(SecureOpenThread(widget.phone));
     _tick = Timer.periodic(const Duration(seconds: 15), (_) {
       if (mounted) setState(() {});
     });
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route is PageRoute) appRouteObserver.subscribe(this, route);
+  }
+
+  @override
+  void didPush() => _bloc.add(SecureOpenThread(widget.phone));
+
+  @override
+  void didPopNext() => didPush();
+
+  @override
+  void didPushNext() => _bloc.add(SecureCloseThread(widget.phone));
+
+  @override
+  void didPop() => didPushNext();
+
+  @override
   void dispose() {
     _tick?.cancel();
+    appRouteObserver.unsubscribe(this);
     _bloc.add(SecureCloseThread(widget.phone));
     _controller.dispose();
     super.dispose();
@@ -381,14 +403,21 @@ class _SecureConversationScreenState extends State<SecureConversationScreen> {
                             padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
                             itemCount:
                                 messages.length + (state.openHasMore ? 1 : 0),
-                            itemBuilder: (context, i) => i == messages.length
-                                ? const LoadMoreIndicator()
-                                : _Bubble(
-                                    messages[messages.length - 1 - i],
-                                    // In a plain conversation the banner says
-                                    // it once; a mark on every bubble is noise.
-                                    markPlain: encrypted,
-                                  ),
+                            itemBuilder: (context, i) {
+                              if (i == messages.length)
+                                return const LoadMoreIndicator();
+                              final m = messages[messages.length - 1 - i];
+                              final bubble = _Bubble(m, markPlain: encrypted);
+                              if (m.outgoing ||
+                                  !m.deleteAfterSeen ||
+                                  m.seenAt != null) {
+                                return bubble;
+                              }
+                              return SecureEphemeralBubble(
+                                event: SecureEphemeralShown(widget.phone, m.id),
+                                child: bubble,
+                              );
+                            },
                           ),
                         ),
                 ),
@@ -597,7 +626,7 @@ class _Bubble extends StatelessWidget {
                   title: Text('ارسال‌شده با ${sim.slotLabel}'),
                   subtitle: Text(sim.name),
                 ),
-              if (m.status == SecureMessageStatus.failed)
+              if (!m.deletePending && m.status == SecureMessageStatus.failed)
                 ListTile(
                   leading: const Icon(Icons.refresh),
                   title: const Text('ارسال دوباره'),
@@ -606,8 +635,14 @@ class _Bubble extends StatelessWidget {
               if (canDeleteForBoth)
                 ListTile(
                   leading: const Icon(Icons.delete_sweep_outlined),
-                  title: const Text('حذف برای هر دو'),
-                  subtitle: const Text('از گوشی طرف مقابل هم پاک می‌شود'),
+                  title: Text(
+                    m.deletePending
+                        ? 'ارسال دوبارهٔ درخواست حذف'
+                        : 'حذف برای هر دو',
+                  ),
+                  subtitle: const Text(
+                    'پس از تأیید گوشی طرف مقابل، اینجا هم پاک می‌شود',
+                  ),
                   onTap: () => Navigator.of(sheetCtx).pop('both'),
                 ),
               ListTile(
@@ -676,6 +711,12 @@ class _StatusMark extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final dim = scheme.onPrimaryContainer.withValues(alpha: 0.7);
+    if (m.deletePending) {
+      return Text(
+        'در انتظار تأیید حذف',
+        style: TextStyle(fontSize: 11, color: dim),
+      );
+    }
     return switch (m.status) {
       SecureMessageStatus.queued => Icon(Icons.schedule, size: 14, color: dim),
       SecureMessageStatus.sending => Icon(Icons.schedule, size: 14, color: dim),
@@ -712,6 +753,64 @@ class _StatusMark extends StatelessWidget {
   }
 }
 
+/// Marks a one-time message when the scrolling viewport paints its bubble.
+class SecureEphemeralBubble extends StatelessWidget {
+  const SecureEphemeralBubble({
+    required this.event,
+    required this.child,
+    super.key,
+  });
+
+  final SecureEphemeralShown event;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final route = ModalRoute.of(context);
+    if (route?.isCurrent != true) return child;
+    return _ReportBubblePaint(
+      key: ValueKey(event.id),
+      onPaint: () {
+        if (context.mounted && route?.isCurrent == true) {
+          context.read<SecureMessagesBloc>().add(event);
+        }
+      },
+      child: child,
+    );
+  }
+}
+
+class _ReportBubblePaint extends SingleChildRenderObjectWidget {
+  const _ReportBubblePaint({
+    required this.onPaint,
+    super.key,
+    required super.child,
+  });
+
+  final VoidCallback onPaint;
+
+  @override
+  RenderProxyBox createRenderObject(BuildContext context) =>
+      _BubblePaint(onPaint);
+}
+
+class _BubblePaint extends RenderProxyBox {
+  _BubblePaint(this.onPaint);
+
+  final VoidCallback onPaint;
+  bool _reported = false;
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    super.paint(context, offset);
+    if (_reported ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed)
+      return;
+    _reported = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) => onPaint());
+  }
+}
+
 /// The composer of every secure thread (one-to-one and group). The text
 /// never feeds a keyboard's learned words.
 /// How a message goes away: «حذف پس از دیدن» (row 20) or a lifetime
@@ -741,7 +840,8 @@ class SecureExpiry {
   bool get isSet => deleteAfterSeen || ttl != null;
 
   String get notice => deleteAfterSeen
-      ? 'این پیام پس از دیده شدن از گوشی گیرنده پاک می‌شود'
+      ? 'پس از دیدن پیام و خروج از گفتگو، نسخهٔ گیرنده پاک می‌شود. '
+            'نسخهٔ فرستنده پس از دریافت تأیید حذف پاک می‌شود.'
       : 'پیام زمان‌دار: $label پس از دیده شدن از گوشی گیرنده و $label '
             'پس از ارسال از این گوشی پاک می‌شود';
 

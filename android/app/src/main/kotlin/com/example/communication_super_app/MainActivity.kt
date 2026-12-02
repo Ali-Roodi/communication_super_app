@@ -356,8 +356,10 @@ class MainActivity : FlutterActivity() {
                     }
                     // The secure inbox drained the queue: «پیام رمز جدید» is told.
                     "clearSecureNotification" -> {
-                        SecureSmsInbox.cancelNotification(applicationContext)
-                        result.success(true)
+                        Thread {
+                            SecureSmsInbox.cancelDrainedNotifications(applicationContext)
+                            runOnUiThread { result.success(true) }
+                        }.start()
                     }
                     // Dismiss this thread's SMS notifications (user opened it).
                     "clearThreadNotifications" -> {

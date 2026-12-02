@@ -51,7 +51,7 @@ class IncomingSmsReceiver : BroadcastReceiver() {
 
     private fun handle(context: Context, intent: Intent) {
         val parts = Telephony.Sms.Intents.getMessagesFromIntent(intent) ?: return
-        if (parts.isEmpty()) return
+        if (parts.isEmpty() || parts.any { it?.messageBody == null }) return
 
         val address = parts[0].originatingAddress ?: return
         // A cover text («متن پوششی», row 31) is an encrypted SMS in words:
@@ -87,10 +87,8 @@ class IncomingSmsReceiver : BroadcastReceiver() {
         // Encrypted: parked as ciphertext for the secure section, announced
         // without sender or text, never in the messages table.
         if (SecureSmsInbox.isEncrypted(body)) {
-            if (SecureSmsInbox.enqueue(context, address, body, timestamp, subscriptionId) &&
-                SecureSmsInbox.announces(body)
-            ) {
-                SecureSmsInbox.notifyArrived(context)
+            if (SecureSmsInbox.enqueue(context, address, body, timestamp, subscriptionId)) {
+                SecureSmsInbox.arrival(body)?.let { SecureSmsInbox.notifyArrived(context, it) }
             }
             return
         }

@@ -30,7 +30,8 @@ So this document describes the app's **data boundaries** and the contract at eac
   against the unique content index `(phone_number, body, timestamp, type)`.
 - **Secure database** `secure.db` (SQLCipher, `lib/features/secure/`, the only
   importer of `sqflite_sqlcipher`), opened with the vault key while the secure
-  section is open.
+  section is open. Schema v3 keeps pending deletion requests and confirmations
+  here. Native receivers queue encrypted packets while the section is closed.
 
 ### B — Platform channels (`com.example.communication_super_app/…`)
 
@@ -55,6 +56,10 @@ Error codes returned across a channel (for SMS send: `NO_SIM_CARD`,
 `NO_SERVICE`, `PERMISSION_DENIED`, `SMS_SEND_FAILED`, `HIDDEN_NUMBER`, `NUMBER_NOT_ALLOWED`) are a
 **contract**: both sides change together. Files that mirror each other across the
 boundary are listed in `DEVELOPER_GUIDE.md` («Kotlin/Dart mirrors»).
+
+Encrypted deletion requests and confirmations are authenticated SMS controls.
+The carrier's sent and delivered reports describe transport. The sender
+removes its copy when the peer's deletion confirmation is processed.
 
 ### C — Device plugins
 

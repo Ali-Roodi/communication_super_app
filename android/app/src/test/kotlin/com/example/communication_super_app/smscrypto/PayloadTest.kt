@@ -106,6 +106,12 @@ class PayloadTest {
         val delete = Payload.parse(Payload.delete(7, 0)) as Payload.Delete
         assertEquals(7, delete.sid)
         assertEquals(0L, delete.counter)
+        val request = Payload.parse(Payload.deleteRequest(0xBEEF, 300)) as Payload.DeleteRequest
+        assertEquals(0xBEEF, request.sid)
+        assertEquals(300L, request.counter)
+        val deleted = Payload.parse(Payload.deleted(0xBEEF, 300)) as Payload.Deleted
+        assertEquals(0xBEEF, deleted.sid)
+        assertEquals(300L, deleted.counter)
         assertEquals(4, Payload.seen(1, 0).size) // kind, sid, one counter byte
         for (bad in listOf(
             byteArrayOf(0x10),

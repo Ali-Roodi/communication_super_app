@@ -1,6 +1,6 @@
 # KNOWN ISSUES
 
-What is open, accepted or not yet verified, as of 1405/08. Fixed defects are not
+What is open, accepted or not yet verified, as of 1405/09. Fixed defects are not
 listed here — their story is in the git history and the area notes under
 `architecture/`, next to the invariant that keeps each one fixed.
 
@@ -48,6 +48,9 @@ listed here — their story is in the git history and the area notes under
 MIUI once dropped a long multi-part session request (`checkSmsCmd … smsBlocked`)
 and parts that never arrived were never assembled. A lost request is recovered by
 the 15-minute retry and the crossed-INIT rule; a lost message part is not.
+On 1405/09/11 a complete four-part encrypted SMS on Huawei opened from its
+notification after a cold start. That test confirms the complete-packet path,
+while the carrier and OEM still determine whether every part arrives.
 
 ### K4 — Activation codes can be minted from the APK
 The derivation and both app ids are in the APK; there is no server and no

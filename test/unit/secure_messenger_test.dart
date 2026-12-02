@@ -810,7 +810,7 @@ void main() {
       inMemoryDatabasePath,
       options: OpenDatabaseOptions(singleInstance: false),
     );
-    await SecureStore.createSchemaForTest(db);
+    await SecureStore.createSchemaForTest(db, version: 2);
     // Rebuild sm_messages as build 203 made it: everything but `sim`.
     final cols = [
       for (final c in await db.rawQuery('PRAGMA table_info(sm_messages)'))
@@ -846,6 +846,8 @@ void main() {
     final kept = (await store.messages('09122222222')).single;
     expect(kept.body, 'پیش از ارتقا');
     expect(kept.sim, isNull);
+    expect(kept.deletePending, isFalse);
+    expect(await store.dueDeleteControls(0), isEmpty);
     await db.close();
   });
 
@@ -1260,16 +1262,55 @@ void main() {
     expect((await sara.thread(book['ali']!)).single.seenAt, isNotNull);
   });
 
-  test('«حذف برای هر دو» removes it on both phones', () async {
+  test('«حذف برای هر دو» keeps the sender copy until acknowledged', () async {
     await ali.messenger.startConversation(ali.identities.peer('sara'));
     await ali.messenger.sendText(book['sara']!, 'اشتباه');
     await ali.messenger.sendText(book['sara']!, 'درست');
     await settle();
     final wrong = (await ali.thread(book['sara']!)).first;
     await ali.messenger.deleteForBoth(wrong.id);
+    expect((await ali.store.message(wrong.id))!.deletePending, isTrue);
+    expect((await sara.thread(book['ali']!)), hasLength(2));
+    air.deliver(duplicate: true);
+    await sara.messenger.drain();
+    expect((await ali.store.message(wrong.id))!.deletePending, isTrue);
+    expect((await sara.thread(book['ali']!)).map((m) => m.body), ['درست']);
+    expect((await sara.store.conversation(book['ali']!))!.unread, 1);
+    expect(air.inFlight, hasLength(1));
     await settle();
     expect((await ali.thread(book['sara']!)).map((m) => m.body), ['درست']);
     expect((await sara.thread(book['ali']!)).map((m) => m.body), ['درست']);
+  });
+
+  test('a deletion that overtakes its message prevents it appearing', () async {
+    await ali.messenger.startConversation(ali.identities.peer('sara'));
+    await ali.messenger.sendText(book['sara']!, 'handshake');
+    await settle();
+    await ali.messenger.sendText(book['sara']!, 'late');
+    final id = (await ali.thread(book['sara']!)).last.id;
+    await ali.messenger.deleteForBoth(id);
+    air.deliver(order: [1, 0]);
+    await sara.messenger.drain();
+    expect((await sara.thread(book['ali']!)).map((m) => m.body), ['handshake']);
+    expect((await sara.store.conversation(book['ali']!))!.unread, 1);
+    await settle();
+    expect(await ali.store.message(id), isNull);
+  });
+
+  test('a lost confirmation can be requested again', () async {
+    await ali.messenger.startConversation(ali.identities.peer('sara'));
+    await ali.messenger.sendText(book['sara']!, 'retry');
+    await settle();
+    final id = (await ali.thread(book['sara']!)).single.id;
+    await ali.messenger.deleteForBoth(id);
+    air.deliver();
+    await sara.messenger.drain();
+    await sara.messenger.onStatus(air.tracking.last, 'sent');
+    air.inFlight.clear();
+    expect((await ali.store.message(id))!.deletePending, isTrue);
+    await ali.messenger.deleteForBoth(id);
+    await settle();
+    expect(await ali.store.message(id), isNull);
   });
 
   test('«حذف پس از دیدن» goes once shown and left, not before', () async {
@@ -1280,15 +1321,78 @@ void main() {
       deleteAfterSeen: true,
     );
     await ali.messenger.sendText(book['sara']!, 'عادی');
+    await ali.messenger.sendText(
+      book['sara']!,
+      'بیرون صفحه',
+      deleteAfterSeen: true,
+    );
     await settle();
-    await sara.messenger.leaveConversation(book['ali']!); // never shown yet
-    expect((await sara.thread(book['ali']!)), hasLength(2));
+    await sara.messenger.setSendsSeenReceipts(false);
     await sara.messenger.markSeen(book['ali']!);
+    await sara.messenger.leaveConversation(book['ali']!); // never shown yet
+    final received = await sara.thread(book['ali']!);
+    expect(received, hasLength(3));
+    await sara.messenger.markEphemeralShown(book['ali']!, received.first.id);
+    expect((await sara.thread(book['ali']!)), hasLength(3));
     await sara.messenger.leaveConversation(book['ali']!);
-    expect((await sara.thread(book['ali']!)).map((m) => m.body), ['عادی']);
-    // The sender keeps its own copy.
-    expect((await ali.thread(book['sara']!)), hasLength(2));
+    expect((await sara.thread(book['ali']!)).map((m) => m.body), [
+      'عادی',
+      'بیرون صفحه',
+    ]);
+    expect((await ali.thread(book['sara']!)), hasLength(3));
+    await settle();
+    expect((await ali.thread(book['sara']!)).map((m) => m.body), [
+      'عادی',
+      'بیرون صفحه',
+    ]);
   });
+
+  test(
+    'unlock recovers a shown one-time message and its deletion control',
+    () async {
+      await ali.messenger.startConversation(ali.identities.peer('sara'));
+      await ali.messenger.sendText(
+        book['sara']!,
+        'recover',
+        deleteAfterSeen: true,
+      );
+      await settle();
+      final id = (await ali.thread(book['sara']!)).single.id;
+      final received = (await sara.thread(book['ali']!)).single;
+      await sara.messenger.markEphemeralShown(book['ali']!, received.id);
+      await sara.messenger.recoverSeenEphemeral();
+      expect(await sara.store.message(received.id), isNull);
+      expect(air.inFlight, isEmpty);
+      await sara.messenger.drain();
+      await settle();
+      expect(await ali.store.message(id), isNull);
+    },
+  );
+
+  test(
+    'a failed deletion confirmation stays queued and goes on the next drain',
+    () async {
+      await ali.messenger.startConversation(ali.identities.peer('sara'));
+      await ali.messenger.sendText(
+        book['sara']!,
+        'radio unavailable',
+        deleteAfterSeen: true,
+      );
+      await settle();
+      final outgoing = (await ali.thread(book['sara']!)).single;
+      final incoming = (await sara.thread(book['ali']!)).single;
+      await sara.messenger.markEphemeralShown(book['ali']!, incoming.id);
+      air.failNext = true;
+      await sara.messenger.leaveConversation(book['ali']!);
+      expect(await sara.store.message(incoming.id), isNull);
+      expect(await ali.store.message(outgoing.id), isNotNull);
+      expect(air.inFlight, isEmpty);
+      air.clock += const Duration(minutes: 2).inMilliseconds;
+      await sara.messenger.drain();
+      await settle();
+      expect(await ali.store.message(outgoing.id), isNull);
+    },
+  );
 
   test('a failed send is retried under a new counter', () async {
     await ali.messenger.startConversation(ali.identities.peer('sara'));
@@ -1821,6 +1925,36 @@ void main() {
       expect(await reza.groups.messages(id), isEmpty);
       expect(await ali.groups.messages(id), isEmpty);
     });
+
+    test(
+      'a one-time group message waits for every recipient to leave',
+      () async {
+        final id = await makeGroup();
+        await ali.messenger.sendGroupText(id, 'یک‌بار', deleteAfterSeen: true);
+        await settle();
+        final saraMessage = (await sara.groups.messages(id)).single;
+        final rezaMessage = (await reza.groups.messages(id)).single;
+        await sara.messenger.markEphemeralShown(
+          id,
+          saraMessage.id,
+          group: true,
+        );
+        await sara.messenger.leaveGroupThread(id);
+        await settle();
+        expect(await sara.groups.messages(id), isEmpty);
+        expect(await ali.groups.messages(id), hasLength(1));
+        expect(await reza.groups.messages(id), hasLength(1));
+        await reza.messenger.markEphemeralShown(
+          id,
+          rezaMessage.id,
+          group: true,
+        );
+        await reza.messenger.leaveGroupThread(id);
+        await settle();
+        expect(await reza.groups.messages(id), isEmpty);
+        expect(await ali.groups.messages(id), isEmpty);
+      },
+    );
 
     test(
       'a message that overtakes its group\'s definition waits, then fits',

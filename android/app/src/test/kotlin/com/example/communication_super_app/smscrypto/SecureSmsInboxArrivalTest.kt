@@ -1,31 +1,27 @@
 package com.example.communication_super_app.smscrypto
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
  * What an encrypted SMS tells the user while the secure section is locked.
- * A handshake request must announce itself: it carries the sender's first
- * message, and an unannounced request left that message waiting for ever
- * (found on two phones, 1405/07/14).
+ * A handshake request prompts the unlock that lets the sender send the first
+ * message. Only the complete message packet gets the new-message card.
  */
 class SecureSmsInboxArrivalTest {
     private val members = Members()
     private val established = handshake(members)
 
     @Test
-    fun `a handshake request is something to read`() {
-        assertEquals(SecureSmsInbox.Arrival.MESSAGE, SecureSmsInbox.arrival(established.initWire))
-        assertTrue(SecureSmsInbox.announces(established.initWire))
+    fun `a handshake request asks to establish a channel`() {
+        assertEquals(SecureSmsInbox.Arrival.CONNECT, SecureSmsInbox.arrival(established.initWire))
+        assertNull(SecureSmsInbox.arrival(established.initWire.take(153)))
     }
 
     @Test
     fun `the answer to our request means our message can go`() {
         assertEquals(SecureSmsInbox.Arrival.READY_TO_SEND, SecureSmsInbox.arrival(established.responseWire))
-        assertTrue(SecureSmsInbox.announces(established.responseWire))
     }
 
     @Test
@@ -38,7 +34,13 @@ class SecureSmsInboxArrivalTest {
     fun `a receipt says nothing`() {
         val receipt = established.alice.seal(Payload.seen(1, 1), control = true).wire
         assertNull(SecureSmsInbox.arrival(receipt))
-        assertFalse(SecureSmsInbox.announces(receipt))
+    }
+
+    @Test
+    fun `deletion controls never raise a message notification`() {
+        for (payload in listOf(Payload.deleteRequest(1, 0), Payload.deleted(1, 0))) {
+            assertNull(SecureSmsInbox.arrival(established.alice.seal(payload, control = true).wire))
+        }
     }
 
     @Test

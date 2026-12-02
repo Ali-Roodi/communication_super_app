@@ -3,6 +3,7 @@ import 'package:communication_super_app/core/widgets/infinite_scroll.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import 'package:communication_super_app/core/navigation/app_route_observer.dart';
 import 'package:communication_super_app/core/sim/sim_card.dart';
 import 'package:communication_super_app/core/sim/sim_service.dart';
 import 'package:communication_super_app/core/sim/widgets/sim_picker.dart';
@@ -15,7 +16,7 @@ import 'package:communication_super_app/features/secure/widgets/secure_locked_vi
 
 import '../bloc/secure_messages_bloc.dart';
 import 'secure_conversation_screen.dart'
-    show SecureBanner, SecureComposer, SecureExpiry;
+    show SecureBanner, SecureComposer, SecureEphemeralBubble, SecureExpiry;
 import 'secure_group_edit_screen.dart';
 
 /// One encrypted group (matrix row 14). SMS has no multicast: every message
@@ -32,7 +33,7 @@ class SecureGroupScreen extends StatefulWidget {
   State<SecureGroupScreen> createState() => _SecureGroupScreenState();
 }
 
-class _SecureGroupScreenState extends State<SecureGroupScreen> {
+class _SecureGroupScreenState extends State<SecureGroupScreen> with RouteAware {
   final _controller = TextEditingController();
   late final SecureMessagesBloc _bloc;
   SecureExpiry _expiry = SecureExpiry.none;
@@ -41,11 +42,30 @@ class _SecureGroupScreenState extends State<SecureGroupScreen> {
   void initState() {
     super.initState();
     _bloc = context.read<SecureMessagesBloc>();
-    _bloc.add(SecureOpenGroup(widget.id));
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route is PageRoute) appRouteObserver.subscribe(this, route);
+  }
+
+  @override
+  void didPush() => _bloc.add(SecureOpenGroup(widget.id));
+
+  @override
+  void didPopNext() => didPush();
+
+  @override
+  void didPushNext() => _bloc.add(SecureCloseGroup(widget.id));
+
+  @override
+  void didPop() => didPushNext();
+
+  @override
   void dispose() {
+    appRouteObserver.unsubscribe(this);
     _bloc.add(SecureCloseGroup(widget.id));
     _controller.dispose();
     super.dispose();
@@ -268,12 +288,25 @@ class _SecureGroupScreenState extends State<SecureGroupScreen> {
                                 return const LoadMoreIndicator();
                               }
                               final m = messages[messages.length - 1 - i];
-                              return _GroupBubble(
+                              final bubble = _GroupBubble(
                                 m,
                                 senderName: m.sender == null
                                     ? null
                                     : state.nameOf(m.sender!),
                                 names: state.names,
+                              );
+                              if (m.outgoing ||
+                                  !m.deleteAfterSeen ||
+                                  m.seenAt != null) {
+                                return bubble;
+                              }
+                              return SecureEphemeralBubble(
+                                event: SecureEphemeralShown(
+                                  widget.id,
+                                  m.id,
+                                  group: true,
+                                ),
+                                child: bubble,
                               );
                             },
                           ),

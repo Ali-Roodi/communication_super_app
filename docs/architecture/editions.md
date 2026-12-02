@@ -154,7 +154,8 @@ that source ever *called* it, so the generator is the source of truth.
   organization build; design decision, the mentor's request 1405/08/15: a visible
   «تبدیل به بین‌سازمانی» in a store app draws attention) →
   `InterOrgActivationScreen`: device code (Latin, LTR, monospace, copy), the code
-  field (Latin keyboard, forgiving input), «غیرفعال کردن» with confirmation.
+  field (Latin keyboard, forgiving input, and automatic `4-4-2` grouping
+  through the key bank's `GroupedCodeFormatter`), «غیرفعال کردن» with confirmation.
   «نوع نسخه» shows the effective edition and exists only in the secure editions:
   the store build names no other edition. Once activated, tapping it opens the
   same screen.
@@ -233,12 +234,12 @@ the foreground**.
   written to the main database: Kotlin opens that one while the app is dead,
   with no key available. `sqflite_sqlcipher` has its own `databaseFactory` and
   never replaces sqflite's global one. Only `lib/features/secure/` imports it.
-- **Its schema is version 2** (`SecureStore._onCreate`, one place for every
-  table). Version 1 went to the mentor in build 203, so this is the first
-  database with an upgrade: `SecureStore._onUpgrade` adds `sm_messages.sim`
-  (the card a sent message left on) and keeps every row. The next change
-  adds a step there and raises `_schemaVersion`; `upgradeSchemaForTest` pins
-  each step («a v1 database (build 203) gains the card column, rows intact»).
+- **Its schema is version 3** (`SecureStore._onCreate`, one place for every
+  table). Version 1 went to the mentor in build 203. Version 2 added
+  `sm_messages.sim`. Version 3 adds durable deletion controls and state for
+  pair and group messages. `SecureStore._onUpgrade` runs the steps in order
+  and preserves existing rows. `upgradeSchemaForTest` exercises the upgrade
+  from v1.
   The main database is still at version 1 with no `onUpgrade` — see «Schema
   changes need an upgrade now» in [`DEVELOPER_GUIDE.md`](../DEVELOPER_GUIDE.md).
 - **The key** — 32 random bytes, used as SQLCipher's raw key (`x'…'`, so
@@ -843,22 +844,20 @@ groups» below.
   starting with `#E:`. Both app-side paths (`IncomingSmsReceiver` cold,
   `SmsHandler` live) hand such a body to `SecureSmsInbox.enqueue`, which
   parks the **ciphertext** in main-DB `secure_queue` (UNIQUE(address,
-  body) — a double delivery is one row). Ciphertext is not a secret; the keys
-  are, and Kotlin never sees them. `SecureSmsInbox.arrival(body)` decides the
-  card: a non-control message **or an INIT** is «پیام رمز جدید» (counted), a
-  RESPONSE alone is «پیام رمز شما آماده ارسال است · برای ارسال، بخش امن را
-  باز کنید» — **except** when `SmsHandler` has just nudged a listening Dart,
-  the activity is started and the section is open
-  (`SecureVaultHandler.sectionOpen`, which mirrors FLAG_SECURE): the app sends
-  the queued message itself a second later, and the card used to pop up with
-  sound over that very conversation (1405/07/25). A control packet (receipt,
-  upgrade step) posts nothing. An INIT must announce itself: the receiver
-  would otherwise never open the section, and the sender's first message would
-  wait for an answer that needs the private key (1405/07/14). The notification
-  is bare id `0x5EC0` on channel `secure_sms`, and opens launch action `{type:
+  body) — a double delivery is one row). Receivers join the PDUs of the
+  Android multipart broadcast and check the resulting packet before announcing
+  it. `SecureSmsInbox.arrival(body)` classifies a message as «پیام رمز جدید»
+  (counted), INIT as «درخواست برقراری کانال امن» and RESPONSE as «پیام رمز شما
+  آمادهٔ ارسال است». INIT needs an unlock to answer before the sender can
+  transmit the queued message. Protocol cards share id `0x5EC1` and are
+  suppressed when the foreground secure section can handle the packet. Receipts
+  and upgrade steps stay silent. Hidden contacts follow the same classification
+  within `sealed_queue`. The message card uses id `0x5EC0` on channel
+  `secure_sms`. Both cards open launch action `{type:
   secure}` → `SecureInboxScreen`, and the section's own unlock screen right
-  after the app lock (see «باز کردن با اثر انگشت» above). An ordinary launch
-  leaves the section locked.
+  after the app lock (see «باز کردن با اثر انگشت» above). A tap refreshes the
+  queue in an already unlocked session, and draining clears only cards whose
+  native queues have emptied. An ordinary launch leaves the section locked.
 - **The mirror-sync skips `#E:` rows** (`SmsCryptoService.looksEncrypted`) in
   case another app wrote one into the provider.
 - **Sending.** `sendSms(private: true)` → `SmsHandler.sendSms(writeToProvider =
@@ -984,18 +983,31 @@ its SMS is sent.**
 - **Payload additions**: packet type 4 CONTROL (a receipt never looks like a
   message, so the native side can stay silent on it without keys); flag
   `0x80` = delete-after-seen on a text; kinds `0x10` SEEN(sid, counter-up-to)
-  and `0x11` DELETE(sid, counter). `decrypt` refuses a control kind in a
+  and `0x11` DELETE(sid, counter) for legacy deletion. `0x16` DELETE_REQUEST
+  and `0x17` DELETED carry the same reference for confirmed deletion.
+  `decrypt` refuses a control kind in a
   message packet and vice versa.
 - **«دیده شد»**: opening a conversation sends one SEEN covering everything new
   (`markSeen`), off via the inbox menu (`secure_meta` `send_seen_receipts`).
-- **«حذف پس از دیدن»**: the receiver's copy is marked shown when displayed and
-  deleted when the conversation is left (`leaveConversation`).
-- **«حذف برای هر دو»**: only for our own messages; the peer deletes only
-  *received* rows matching (sid, counter) — nobody can delete the other's words.
+- **«حذف پس از دیدن»**: painting a bubble in the conversation marks that
+  incoming message shown. On leaving, deletion and its outgoing DELETED
+  control are committed together, independent of the optional seen receipt.
+  A subsequent unlock recovers a departure interrupted by locking or process
+  termination. The sender removes a one-to-one copy on confirmation and a
+  group copy after all recipients have confirmed.
+- **«حذف برای هر دو»** in a one-to-one conversation: the sender saves a
+  pending request and keeps the message until an authenticated DELETED arrives
+  from the peer for the same reference. The receiver deletes its incoming copy
+  first, storing a tombstone if the message is still in flight, then sends the
+  confirmation. A request can be sent again from its pending bubble. Both
+  phones must support the new controls. Legacy deletes and group manual
+  deletion still use `0x11`.
 - Tables: `sm_conversations` (`peer_generation`, `listed`),
   `sm_sessions` (per-sid state, pending INIT, `kind` = `cert-i` / `cert-r` /
   `pq` / `pq-standby`, `offered_at`, `send_failed`), `sm_answered_requests`, `sm_messages`,
-  `sm_inbox`, plus `secure_meta` (`SecureMessageStore`).
+  `sm_inbox`, plus `secure_meta` (`SecureMessageStore`). SQLCipher schema v3
+  adds `sm_delete_controls`, `sm_messages.delete_pending`, and
+  `sg_deliveries.deleted` through a data-preserving migration.
 - UI: `SecureInboxEntry` (row at the top of the inbox, only while open),
   `SecureInboxScreen`, `SecureConversationScreen`,
   `SecureNewConversationScreen`; `SecureMessagesBloc` (lazy, after
@@ -1080,7 +1092,8 @@ without writing a secret to the main database:
 - **`sealed_queue`** (main DB **v26**, `hidden/SealedInbox.kt` ↔
   `DatabaseHelper._createSealedQueueTable` / `AppConstants.sealedQueueTable`,
   both `IF NOT EXISTS` — **change together**): `id, kind, blob, created_at`.
-  Only `kind` (`call` / `sms`) is in the clear. JSON records:
+  The clear `kind` routes `call` separately from `sms`, `sms_protocol`
+  and `sms_silent`. Only `sms` contributes to the message count. JSON records:
   `{k:"sms", address, body, timestamp, subscriptionId}`,
   `{k:"call", number, type, date, duration, account}` (`type` = raw
   `CallLog.Calls.TYPE`). Dart opens them with `openSealed` on the crypto
@@ -1410,12 +1423,14 @@ below.
 
 | Date | versionCode | versionName | Handed to |
 |---|---|---|---|
+| 1405/09/11 | 2000000211 | 1.0.0-org | Prepared for mentor review. Signed release verified from the working tree on `21d157d`. |
 | — | — | — | none yet (2000000165 built 1405/07/25, `e0e7994`; 2000000176 built 1405/08/05 with the activation gate; 2000000194 built 1405/08/13, `065d201`; 2000000200 built 1405/08/13, `07a42c2`; 2000000203 built 1405/08/15, `2618e61`, for the delivery folder; 2000000207 built 1405/08/20 from the working tree on `b495723` with the mentor's eight secure-messaging changes, installed over 203 on the Samsung with its data kept; none handed out yet) |
 
 ## Log
 
 | Date | Change |
 |---|---|
+| 1405/09/11 | **Four encrypted-messaging changes.** Confirmed one-to-one delete, two-sided one-time expiry after leaving the conversation, automatic `4-4-2` inter-organization activation entry, and separate notifications for channel setup and complete encrypted messages. The Samsung A33 and Huawei ART-L29 passed the carrier tests on a signed commercial Release with inter-organization activation. The full Flutter suite and 14 focused JVM tests against the Release classes passed. Delivery APKs `211` and `2000000211` use the same source. See [device checks, §17](../FINAL_DEVICE_TESTS.md). |
 | 1405/08/20 | **The mentor's eight notes on encrypted messages.** Each was checked in the code and on a phone first; all eight were real. (1) An emoji typed into the secure composer broke after Enter: `enableSuggestions: false` made the field a visible-password field (a Latin keyboard with no emoji key, and a key-event path that keeps half a surrogate pair); removed, with personalized learning and autocorrect still off. (2) «محل ذخیره پیش‌فرض» offered Eitaa beside Google: a messenger that declares uploading is no longer a place (`contacts.md`); existing contacts were never moved by it. (3) The key-file password and the 16-character code are typed in groups of four with the dash put in (`GroupedCodeFormatter`). (4) A contact with several numbers is always asked which one, in «گفتگوی رمز» and in a group's members, even with a default number. (5) A count on the lock icon until the messages are shown (`SecureUnreadBadge`). (6) The card is shown before sending as a chip in the composer, chosen from it, and recorded on the message («ارسال‌شده با سیم ۱»); single-SIM phones show none. (7) A conversation is named from the address book at display time, old conversations included. (8) A SIM and a cover text per conversation, from its own ⋮, over the menu's settings. `secure.db` is version 2 (`sim` on `sm_messages`), the first real `onUpgrade`, because version 1 shipped in build 203. Verified on the SM-A336E with organization release 2000000207 installed over 203, data kept: the upgrade kept the conversations, the composer's input type is plain text with no-personalized-learning, the keyboard offers Farsi and emoji, and per-conversation SIM and cover survive a reopen and a reinstall. On the emulator with commercial release 207 (inter-org activated): the badge counted two SMS from a hidden contact, survived swiping the notification away, a restart and opening the section, and went once the conversation was opened. Two-phone checks are in `FINAL_DEVICE_TESTS.md` §16. Dart 958, JVM 150. |
 | 1405/08/20 | **The eight notes on two phones.** SM-A336E (organization 2000000207, SIM 2) and Huawei ART-L29 (commercial 207, inter-org activated, single SIM, key built from a 16-character code typed lower-case and undashed). Passed: Farsi text, Enter and three emoji arrived intact; the lock counted 2 then 3 on all four tabs, kept 3 after the card was swiped away and the app force-stopped, stayed through the bare list and went when the conversation opened (the sender got «دیده شد»); a conversation set to SIM 2 from the chip set the channel up and sent on SIM 2 with «ارسال‌شده با سیم ۲» under the bubble, and «طبق تنظیم» put the menu's SIM 1 back on the chip; English cover for one conversation went as 2 parts and as 1 back on the menu's «خاموش», both decoded by the commercial phone; the single-SIM phone shows no chip, no ⋮ and no SIM tag; a two-number contact got the number sheet in «گفتگوی رمز» and in a new group, and the ordinary composer still took the default; the first message from a saved number arrived under the contact's name, and a rename (through the phone's Contacts app and through ours) showed without a restart. Not covered: SIM 1 (no credit), Gboard (on neither phone; SwiftKey cannot be filmed under FLAG_SECURE), opening a key file with a dashed password. Seen on the way: One UI removed a heads-up «پیام رمز جدید» the moment an injected touch landed on it (SystemUI, not a cancel from the app; left alone it stayed), and an in-app rename re-aggregated a contact away from its messenger row (`KNOWN_ISSUES` K10). 74 of 130 two-phone checks done. |
 | 1405/08/15 | **Delivery of the four mentor changes.** Build 203 (`2618e61`) tested on two real phones with the production authority: organization APK on the Samsung, commercial APK with inter-org activation on the Huawei; no bug found. Key by code and key by file gave the same key in both directions (a second route to the same key answers «این کلید قبلاً روی این گوشی هست»), and encrypted SMS went both ways with «دیده شد» in both mixes. A hidden number's missed call was checked on the emulator with a made-up number, since adding a number to the phonebook moves its history for good. MSI 1.6.0 installed and passed `--self-test`, including the code route. The test authority's member file was issued again with the new derivation (the old one is under `backups/before-member-code-*`). All mentor documents and the delivery folder updated; tests: 150 JVM, 27 tool, 13 panel, 928 Dart. |

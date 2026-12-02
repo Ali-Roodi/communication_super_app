@@ -4,7 +4,11 @@ import 'package:communication_super_app/core/sim/widgets/sim_picker.dart';
 import 'package:communication_super_app/features/secure_sms/bloc/secure_messages_bloc.dart';
 import 'package:communication_super_app/features/secure_sms/screens/secure_conversation_screen.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mocktail/mocktail.dart';
+
+class _MessagesBloc extends Mock implements SecureMessagesBloc {}
 
 /// The composer of «پیام‌های رمز»: the mentor's emoji report (item 1) and
 /// the card a message leaves on (item 6).
@@ -92,6 +96,48 @@ void main() {
     ], defaults: const SimDefaults(sms: 10, voice: -1, data: -1));
     await pump(tester, sim: sim1, onPickSim: () {});
     expect(find.text('سیم ۱'), findsNothing);
+  });
+
+  testWidgets('one-time bubbles only report that they were seen when painted', (
+    tester,
+  ) async {
+    final bloc = _MessagesBloc();
+    when(() => bloc.stream).thenAnswer((_) => const Stream.empty());
+    when(() => bloc.state).thenReturn(const SecureMessagesState());
+    registerFallbackValue(const SecureEphemeralShown('chat', 'fallback'));
+    final seen = <String>[];
+    when(() => bloc.add(any())).thenAnswer((call) {
+      seen.add((call.positionalArguments.single as SecureEphemeralShown).id);
+    });
+    final controller = ScrollController();
+    addTearDown(controller.dispose);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpWidget(
+      BlocProvider<SecureMessagesBloc>.value(
+        value: bloc,
+        child: MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              height: 150,
+              child: ListView.builder(
+                controller: controller,
+                itemCount: 6,
+                itemExtent: 80,
+                cacheExtent: 600,
+                itemBuilder: (_, i) => SecureEphemeralBubble(
+                  event: SecureEphemeralShown('chat', '$i'),
+                  child: Text('message $i'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(seen, ['0', '1']);
+    controller.jumpTo(240);
+    await tester.pump();
+    expect(seen, ['0', '1', '3', '4']);
   });
 
   group('a conversation over the menu', () {

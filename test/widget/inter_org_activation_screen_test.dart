@@ -78,9 +78,17 @@ void main() {
     expect(tester.widget<FilledButton>(_activate).onPressed, isNull);
     await tester.enterText(find.byType(TextField), '0c310');
     await tester.pump();
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      '0C31-0',
+    );
     expect(tester.widget<FilledButton>(_activate).onPressed, isNull);
     await tester.enterText(find.byType(TextField), '0c310a2277');
     await tester.pump();
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      '0C31-0A22-77',
+    );
     expect(tester.widget<FilledButton>(_activate).onPressed, isNotNull);
   });
 

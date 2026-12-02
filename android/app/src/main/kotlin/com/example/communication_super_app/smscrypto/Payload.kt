@@ -23,7 +23,9 @@ import java.nio.charset.CodingErrorAction
  *   session `sid` up to and including `counter`" (one for many: each costs
  *   an SMS).
  * - [KIND_DELETE] `sid ‖ counter` — "delete the message I sent you as
- *   `counter` in session `sid`" («حذف برای هر دو»).
+ *   `counter` in session `sid`" (legacy).
+ * - [KIND_DELETE_REQUEST] / [KIND_DELETED] — request deletion of a message
+ *   or confirm that its received copy is gone, using the same reference.
  * - [KIND_GROUP_INFO] — a group's name, mode and members, from its creator
  *   ([GroupInfo]); sent before a member's first group message and whenever
  *   the group changes.
@@ -68,6 +70,8 @@ object Payload {
      * sending on a session the offerer never got.
      */
     const val KIND_PQ_DONE = 0x15
+    const val KIND_DELETE_REQUEST = 0x16
+    const val KIND_DELETED = 0x17
 
     /** On a text kind: delete once seen. */
     const val FLAG_DELETE_AFTER_SEEN = 0x80
@@ -123,6 +127,10 @@ object Payload {
 
     /** Delete the message [counter] of session [sid]. */
     class Delete(val sid: Int, val counter: Long) : Decoded()
+
+    class DeleteRequest(val sid: Int, val counter: Long) : Decoded()
+
+    class Deleted(val sid: Int, val counter: Long) : Decoded()
 
     class PqOffer(val encapsulationKey: ByteArray) : Decoded()
 
@@ -202,6 +210,10 @@ object Payload {
 
     fun delete(sid: Int, counter: Long): ByteArray = reference(KIND_DELETE, sid, counter)
 
+    fun deleteRequest(sid: Int, counter: Long): ByteArray = reference(KIND_DELETE_REQUEST, sid, counter)
+
+    fun deleted(sid: Int, counter: Long): ByteArray = reference(KIND_DELETED, sid, counter)
+
     fun pqOffer(encapsulationKey: ByteArray): ByteArray {
         require(encapsulationKey.size == PublicIdentity.MLKEM_BYTES)
         return byteArrayOf(KIND_PQ_OFFER.toByte()) + encapsulationKey
@@ -247,6 +259,8 @@ object Payload {
             KIND_TEXT_FA -> Text(PersianCodePage.decode(textBytes) ?: badPayload(), flagged, groupId, ttl)
             KIND_SEEN -> if (flagged) badPayload() else parseReference(body) { sid, n -> Seen(sid, n) }
             KIND_DELETE -> if (flagged) badPayload() else parseReference(body) { sid, n -> Delete(sid, n) }
+            KIND_DELETE_REQUEST -> if (flagged) badPayload() else parseReference(body) { sid, n -> DeleteRequest(sid, n) }
+            KIND_DELETED -> if (flagged) badPayload() else parseReference(body) { sid, n -> Deleted(sid, n) }
             KIND_GROUP_INFO -> if (flagged) badPayload() else parseGroupInfo(body)
             KIND_PQ_OFFER -> if (flagged || body.size != PublicIdentity.MLKEM_BYTES) badPayload() else PqOffer(body)
             KIND_PQ_DONE -> if (flagged || body.isNotEmpty()) badPayload() else PqDone

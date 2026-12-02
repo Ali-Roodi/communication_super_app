@@ -20,6 +20,8 @@ import android.telephony.TelephonyManager
 import android.util.Log
 import com.example.communication_super_app.hidden.HiddenNumbers
 import com.example.communication_super_app.hidden.HiddenSms
+import com.example.communication_super_app.secure.SecureVaultHandler
+import com.example.communication_super_app.smscrypto.SecureSmsInbox
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import kotlinx.coroutines.*
@@ -111,22 +113,11 @@ class SmsHandler(
         private fun handle(context: Context, intent: Intent) {
             try {
                 val bundle = intent.extras ?: return
-                @Suppress("DEPRECATION")
-                val pdus = bundle.get("pdus") as? Array<*> ?: return
-                val format = bundle.getString("format") ?: "3gpp"
-
                 // A multipart SMS arrives as several PDUs in ONE broadcast —
                 // join them into a single message instead of emitting one
                 // event (and one notification) per fragment.
-                val parts = pdus.mapNotNull { pdu ->
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                        SmsMessage.createFromPdu(pdu as ByteArray, format)
-                    } else {
-                        @Suppress("DEPRECATION")
-                        SmsMessage.createFromPdu(pdu as ByteArray)
-                    }
-                }
-                if (parts.isEmpty()) return
+                val parts = Telephony.Sms.Intents.getMessagesFromIntent(intent) ?: return
+                if (parts.isEmpty() || parts.any { it?.messageBody == null }) return
 
                 val address = parts[0].originatingAddress ?: return
                 // A cover text («متن پوششی», row 31) is an encrypted SMS in
@@ -148,8 +139,10 @@ class SmsHandler(
                 }
 
                 // A hidden contact: sealed whole, then the same bare nudge.
-                if (com.example.communication_super_app.hidden.HiddenSms.receive(
+                val appHandlesIt = eventSink != null && MainActivity.isStarted && SecureVaultHandler.sectionOpen
+                if (HiddenSms.receive(
                         context, address, body, timestamp, getSubscriptionId(bundle),
+                        appHandlesIt,
                     )
                 ) {
                     coroutineScope.launch(Dispatchers.Main) {
@@ -165,25 +158,17 @@ class SmsHandler(
                 // Encrypted: into the secure queue (the same path as a cold
                 // start, so a crash between here and Dart loses nothing),
                 // then a bare nudge to Dart — no address, no body.
-                if (com.example.communication_super_app.smscrypto.SecureSmsInbox.isEncrypted(body)) {
-                    val inbox = com.example.communication_super_app.smscrypto.SecureSmsInbox
-                    if (inbox.enqueue(context, address, body, timestamp, getSubscriptionId(bundle))) {
+                if (SecureSmsInbox.isEncrypted(body)) {
+                    if (SecureSmsInbox.enqueue(context, address, body, timestamp, getSubscriptionId(bundle))) {
+                        SecureSmsInbox.arrival(body)?.let {
+                            SecureSmsInbox.notifyArrived(context, it, appHandlesIt)
+                        }
                         coroutineScope.launch(Dispatchers.Main) {
                             try {
                                 eventSink?.success(mapOf("type" to "secure"))
                             } catch (e: Exception) {
                                 Log.e(TAG, "Error nudging Flutter: ${e.message}")
                             }
-                        }
-                        if (inbox.announces(body)) {
-                            // On screen, section open, and Dart listening: the
-                            // nudge above is enough for an answer to our request.
-                            inbox.notifyArrived(
-                                context,
-                                appHandlesIt = eventSink != null &&
-                                    MainActivity.isStarted &&
-                                    com.example.communication_super_app.secure.SecureVaultHandler.sectionOpen,
-                            )
                         }
                     }
                     return
@@ -1309,6 +1294,7 @@ class SmsHandler(
         channel.setStreamHandler(object : EventChannel.StreamHandler {
             override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
                 eventSink = events
+                events?.success(mapOf("type" to "secure"))
                 Log.d(TAG, "EventChannel listener attached")
             }
 

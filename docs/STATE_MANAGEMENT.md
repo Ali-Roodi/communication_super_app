@@ -27,7 +27,7 @@ BlocListener<XBloc, XState>(listenWhen: …, listener: …) // side effects (sna
 | `AuthBloc` | — | `CheckAuthStatus` |
 | `SecureSessionBloc` | yes | `SecureSessionRefresh` — the secure section's lock state |
 | `KeyBankBloc` | — | — |
-| `SecureMessagesBloc` | — | — |
+| `SecureMessagesBloc` | — | `SecureRefreshInbox` on a secure notification tap or native arrival. Unlock also drains the queue. |
 | `SimBloc` | — | `LoadSims` |
 | `ContactBloc` | — | — |
 | `MessageBloc` | — | — (starts on the first `LoadThreads`) |

@@ -14,9 +14,8 @@ import org.json.JSONObject
  * section's public key ([SealedBox]) and parked in `sealed_queue` of the main
  * database; Dart opens and drains it into `secure.db` on the next unlock.
  *
- * Only `kind` (`call` / `sms`) is in the clear — it decides which side of the
- * app drains the row, and a hidden call or SMS is already announced by its
- * notification. The number, the time and the text are inside the blob.
+ * The row's kind routes it to the call or SMS drain and distinguishes SMS
+ * eligible for the unread badge. The number, event time and text are sealed.
  *
  * Records are JSON:
  * - `{k: "sms", address, body, timestamp, subscriptionId}` — plain or `#E:`
@@ -43,6 +42,8 @@ object SealedInbox {
     """
 
     const val KIND_SMS = "sms"
+    const val KIND_SMS_PROTOCOL = "sms_protocol"
+    const val KIND_SMS_SILENT = "sms_silent"
     const val KIND_CALL = "call"
 
     /**
@@ -84,7 +85,11 @@ object SealedInbox {
     }
 
     /** How many sealed SMS wait (for the «پیام رمز جدید» count). */
-    fun pendingSms(context: Context): Int = try {
+    fun pendingSms(context: Context): Int = count(context, KIND_SMS)
+
+    fun hasProtocolSms(context: Context): Boolean = count(context, KIND_SMS_PROTOCOL) > 0
+
+    private fun count(context: Context, kind: String): Int = try {
         val dbFile = context.getDatabasePath(DB_NAME)
         if (!dbFile.exists()) {
             0
@@ -92,7 +97,7 @@ object SealedInbox {
             SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
                 db.rawQuery(
                     "SELECT COUNT(*) FROM sealed_queue WHERE kind = ?",
-                    arrayOf(KIND_SMS),
+                    arrayOf(kind),
                 ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
             }
         }

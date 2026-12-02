@@ -16,7 +16,7 @@ what.
 | [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) | The non-obvious decisions and what each one trades |
 | [PERFORMANCE_NOTES.md](PERFORMANCE_NOTES.md) | What keeps it fast, and what must not regress |
 | [KNOWN_ISSUES.md](KNOWN_ISSUES.md) | What is open, accepted or not yet verified |
-| [FINAL_DEVICE_TESTS.md](FINAL_DEVICE_TESTS.md) | The checklist still to run on two real phones; every feature adds its items |
+| [FINAL_DEVICE_TESTS.md](FINAL_DEVICE_TESTS.md) | Device checklist and results, including the 1405/09/11 encrypted-SMS tests |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Setup, commands, conventions, definition of done |
 
 ## Area notes — `architecture/`
@@ -42,7 +42,7 @@ are not obvious from the code.
 | Folder | Contents |
 |---|---|
 | `publishing/` | The store launch (بازار / مایکت): status, permission review, listing |
-| `mentor/` | The secure-editions report, the issuance-panel guide, the user manual and the Persian developer guide (`Hamresan_Developer_Guide_FA`), each HTML + PDF. The user manual is updated after the two-phone tests. |
+| `mentor/` | The secure-editions report, panel guide, user manual and Persian developer guide, each in HTML and PDF, plus the cryptography presentation in PPTX and PDF. |
 | `privacy/` | The privacy policy page |
 | `archive/` | Finished planning documents, kept for history |
 | `پیوست فنی.docx` | The mentor's feature matrix per edition (priorities are the cell colours) |

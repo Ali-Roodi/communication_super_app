@@ -44,11 +44,11 @@ import kotlinx.coroutines.withContext
  * - `encryptText {session, text, deleteAfterSeen?}` → `{session, wire, parts, sid, counter}`
  * - `encryptText` also takes `groupId` (8 bytes): a group message, and
  *   `ttlSeconds`: a timed message (row 16)
- * - `encryptControl {session, control: seen|delete, refSid, refCounter}` → same
+ * - `encryptControl {session, control, refSid, refCounter}` → same
  * - `encryptGroupInfo {session, info: {groupId, version, mode, name,
  *   members: [{phone, keyId}]}}` → same (a control packet)
  * - `decrypt {session, text}` → `{session, sid, counter, kind:
- *   text|seen|delete|groupInfo|pqOffer|pqAccept, text?, deleteAfterSeen?,
+ *   text|seen|delete|deleteRequest|deleted|groupInfo|pqOffer|pqAccept, text?, deleteAfterSeen?,
  *   groupId?, refSid?, refCounter?, version?, mode?, name?, members?, pqKey?,
  *   pqSid?, pqCiphertext?}` — `sid`/`counter` name
  *   the message itself (what a later seen/delete refers to)
@@ -291,6 +291,8 @@ class SmsCryptoHandler {
             when (control) {
                 "seen" -> Payload.seen(refSid, refCounter)
                 "delete" -> Payload.delete(refSid, refCounter)
+                "deleteRequest" -> Payload.deleteRequest(refSid, refCounter)
+                "deleted" -> Payload.deleted(refSid, refCounter)
                 else -> throw IllegalArgumentException("unknown control")
             }
         }
@@ -343,6 +345,8 @@ class SmsCryptoHandler {
             )
             is Payload.Seen -> mapOf("kind" to "seen", "refSid" to p.sid, "refCounter" to p.upTo)
             is Payload.Delete -> mapOf("kind" to "delete", "refSid" to p.sid, "refCounter" to p.counter)
+            is Payload.DeleteRequest -> mapOf("kind" to "deleteRequest", "refSid" to p.sid, "refCounter" to p.counter)
+            is Payload.Deleted -> mapOf("kind" to "deleted", "refSid" to p.sid, "refCounter" to p.counter)
             is Payload.PqOffer -> mapOf("kind" to "pqOffer", "pqKey" to p.encapsulationKey)
             is Payload.PqDone -> mapOf("kind" to "pqDone")
             is Payload.PqAccept -> mapOf(

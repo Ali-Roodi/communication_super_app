@@ -24,6 +24,7 @@ object HiddenSms {
         body: String,
         timestamp: Long,
         subscriptionId: Int,
+        appHandlesIt: Boolean = false,
     ): Boolean {
         // From a hidden contact, or an operator's notice naming one.
         val about = if (HiddenNumbers.isHidden(context, address)) {
@@ -39,12 +40,18 @@ object HiddenSms {
             put("subscriptionId", subscriptionId)
             if (about != null) put("about", about)
         }
-        if (!SealedInbox.enqueue(context, SealedInbox.KIND_SMS, record)) return false
-        // A handshake or a receipt from a hidden contact announces nothing,
-        // exactly as from anyone else.
-        if (!SecureSmsInbox.isEncrypted(body) || SecureSmsInbox.announces(body)) {
-            SecureSmsInbox.notifyArrived(context)
+        val arrival = if (SecureSmsInbox.isEncrypted(body)) {
+            SecureSmsInbox.arrival(body)
+        } else {
+            SecureSmsInbox.Arrival.MESSAGE
         }
+        val kind = when (arrival) {
+            SecureSmsInbox.Arrival.MESSAGE -> SealedInbox.KIND_SMS
+            null -> SealedInbox.KIND_SMS_SILENT
+            else -> SealedInbox.KIND_SMS_PROTOCOL
+        }
+        if (!SealedInbox.enqueue(context, kind, record)) return false
+        if (arrival != null) SecureSmsInbox.notifyArrived(context, arrival, appHandlesIt)
         return true
     }
 
@@ -73,7 +80,7 @@ object HiddenSms {
             put("subscriptionId", subscriptionId)
             put("outgoing", true)
         }
-        return SealedInbox.enqueue(context, SealedInbox.KIND_SMS, record)
+        return SealedInbox.enqueue(context, SealedInbox.KIND_SMS_SILENT, record)
     }
 
     /** Sends [body] to a hidden number with no provider row, and seals the copy. */

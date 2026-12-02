@@ -25,15 +25,15 @@ import com.example.communication_super_app.R
  * the queue in the clear is only what the SMS itself already exposed to the
  * carrier: the sender's number, the time, and ciphertext.
  *
- * The notification is one generic card, «پیام رمز جدید», with a bare id (no
- * tag), so `SmsNotifier.reconcile` — which owns every *tagged* card — never
- * mistakes it for a conversation's.
+ * The generic message card and the channel card use bare ids so
+ * `SmsNotifier.reconcile`, which owns tagged cards, leaves them alone.
  */
 object SecureSmsInbox {
     private const val TAG = "SecureSmsInbox"
     private const val DB_NAME = "communication_app.db"
     private const val CHANNEL_ID = "secure_sms"
     const val NOTIFICATION_ID = 0x5EC0
+    private const val CHANNEL_NOTIFICATION_ID = 0x5EC1
 
     /** Set on the launch intent of the card; `MainActivity` turns it into a `secure` launch action. */
     const val EXTRA_OPEN_SECURE = "open_secure_inbox"
@@ -118,17 +118,12 @@ object SecureSmsInbox {
             com.example.communication_super_app.hidden.SealedInbox.pendingSms(context)
 
     /**
-     * Posts (or refreshes) the one encrypted-SMS card. Receipts are queued too
-     * but say nothing, so the caller asks [announces] first.
-     *
-     * [appHandlesIt]: the app is on screen with the secure section open and
-     * was just nudged to drain the queue. «پیام رمز شما آماده ارسال است — برای
-     * ارسال، بخش امن را باز کنید» is then wrong on both counts (the message goes
-     * out by itself, a second later) and it popped up, with sound, over the very
-     * conversation it was about — so an answer to our own request posts
-     * nothing. A real message still gets its card.
+     * Called after [arrival] has been queued. The foreground secure section
+     * can answer channel packets itself; a message still gets its card.
      */
-    fun notifyArrived(context: Context, appHandlesIt: Boolean = false) {
+    @Synchronized
+    fun notifyArrived(context: Context, arrival: Arrival, appHandlesIt: Boolean = false) {
+        if (arrival != Arrival.MESSAGE && appHandlesIt) return
         try {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -149,49 +144,57 @@ object SecureSmsInbox {
                 this.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
                 putExtra(EXTRA_OPEN_SECURE, true)
             }
-            val waiting = pending(context)
-            // Sealed SMS from hidden contacts are «پیام رمز» to the user too.
-            val messages = waiting.count { it == Arrival.MESSAGE } +
-                com.example.communication_super_app.hidden.SealedInbox.pendingSms(context)
-            // Only the other side's answer to our own request is waiting: our
-            // message goes out once the section is open — say so, rather than
-            // announce a message nobody sent us.
-            val readyOnly = messages == 0 && waiting.contains(Arrival.READY_TO_SEND)
-            if (readyOnly && appHandlesIt) return
-            val count = messages.coerceAtLeast(1)
-            val title = when {
-                readyOnly -> "پیام رمز شما آماده ارسال است"
-                count > 1 -> "${persianDigits(count)} پیام رمز جدید"
-                else -> "پیام رمز جدید"
+            val id = if (arrival == Arrival.MESSAGE) NOTIFICATION_ID else CHANNEL_NOTIFICATION_ID
+            val count = if (arrival == Arrival.MESSAGE) waitingMessages(context).coerceAtLeast(1) else 0
+            val title = when (arrival) {
+                Arrival.CONNECT -> "درخواست برقراری کانال امن"
+                Arrival.READY_TO_SEND -> "پیام رمز شما آمادهٔ ارسال است"
+                Arrival.MESSAGE -> if (count > 1) "${persianDigits(count)} پیام رمز جدید" else "پیام رمز جدید"
+            }
+            val detail = when (arrival) {
+                Arrival.CONNECT -> "برای برقراری کانال، بخش امن را باز کنید"
+                Arrival.READY_TO_SEND -> "برای ارسال، بخش امن را باز کنید"
+                Arrival.MESSAGE -> "برای خواندن، بخش امن را باز کنید"
             }
             val notification = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_message)
                 .setContentTitle(title)
-                .setContentText(if (readyOnly) "برای ارسال، بخش امن را باز کنید" else "برای خواندن، بخش امن را باز کنید")
+                .setContentText(detail)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setPublicVersion(
                     NotificationCompat.Builder(context, CHANNEL_ID)
                         .setSmallIcon(R.drawable.ic_stat_message)
-                        .setContentTitle("پیام جدید")
+                        .setContentTitle(if (arrival == Arrival.MESSAGE) "پیام جدید" else "اعلان هم‌رسان")
                         .build(),
                 )
-                .setNumber(if (readyOnly) 0 else count)
+                .setNumber(count)
                 .setOnlyAlertOnce(false)
                 .setAutoCancel(true)
-                .setContentIntent(PendingIntent.getActivity(context, NOTIFICATION_ID, launch ?: Intent(), flags))
+                .setContentIntent(PendingIntent.getActivity(context, id, launch ?: Intent(), flags))
                 .build()
-            nm.notify(NOTIFICATION_ID, notification)
+            nm.notify(id, notification)
         } catch (e: Exception) {
             Log.e(TAG, "Posting the encrypted-SMS card failed: ${e.javaClass.simpleName}")
         }
     }
 
-    fun cancelNotification(context: Context) {
+    @Synchronized
+    fun cancelDrainedNotifications(context: Context) {
         try {
-            (context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
-                .cancel(NOTIFICATION_ID)
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val waiting = pending(context)
+            if (Arrival.MESSAGE !in waiting &&
+                com.example.communication_super_app.hidden.SealedInbox.pendingSms(context) == 0
+            ) {
+                nm.cancel(NOTIFICATION_ID)
+            }
+            if (Arrival.CONNECT !in waiting && Arrival.READY_TO_SEND !in waiting &&
+                !com.example.communication_super_app.hidden.SealedInbox.hasProtocolSms(context)
+            ) {
+                nm.cancel(CHANNEL_NOTIFICATION_ID)
+            }
         } catch (e: Exception) {
             // Nothing to cancel.
         }
@@ -202,8 +205,10 @@ object SecureSmsInbox {
 
     /** What a waiting packet means to the person holding the phone. */
     enum class Arrival {
-        /** Something to read: a message, or a request that carries one. */
+        /** A complete message packet. */
         MESSAGE,
+        /** The sender is waiting for us to open the section and answer. */
+        CONNECT,
 
         /** The answer to our own request: our waiting message can now go. */
         READY_TO_SEND,
@@ -213,23 +218,17 @@ object SecureSmsInbox {
      * What [body] means to the user, or null for a receipt ([Wire.TYPE_CONTROL])
      * and anything that is not ours.
      *
-     * A handshake request ([Packet.Init]) counts as a message. It used to
-     * announce nothing, and that stalled every first conversation: the
-     * sender's message waits for the answer, the answer needs the private key
-     * inside the locked secure section, and the receiver — told nothing — had
-     * no reason to open it. The first message reached nobody until they
-     * happened to (found on two phones, 1405/07/14).
+     * A handshake request needs an unlock before the sender can send the
+     * queued message, so it gets its own announcement.
      */
     fun arrival(body: String): Arrival? = try {
         when (val packet = Wire.parse(body)) {
             is Packet.Message -> if (packet.control) null else Arrival.MESSAGE
-            is Packet.Init -> Arrival.MESSAGE
+            is Packet.Init -> Arrival.CONNECT
             is Packet.Response -> Arrival.READY_TO_SEND
         }
     } catch (e: SmsCryptoException) {
         null
     }
 
-    /** Whether [body] should post (or refresh) the card at all. */
-    fun announces(body: String): Boolean = arrival(body) != null
 }

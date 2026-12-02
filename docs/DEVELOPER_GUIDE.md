@@ -58,8 +58,14 @@ missed:
   section (`lib/features/secure/`, the only importer of `sqflite_sqlcipher`). See
   `editions.md`.
 - **An encrypted SMS (`#E:`) never enters `content://sms` or `messages`.** The
-  receivers park its ciphertext in `secure_queue` and post a bare «پیام رمز جدید»;
-  sending skips the provider write (`private: true`). See `editions.md`.
+  receivers park its ciphertext in `secure_queue` before announcing a message
+  or a channel request. Sending skips the provider write (`private: true`).
+  See `editions.md`.
+- **A two-way delete completes on peer confirmation.** The receiver commits
+  the local deletion and queues its encrypted confirmation in SQLCipher.
+  The sender keeps its copy until it receives that confirmation. A one-time
+  message uses the same confirmation after the receiver sees it and leaves
+  the chat.
 - **A hidden-phonebook number leaves no trace outside the secure section.** Its
   calls are swept out of the system call log and sealed (`HiddenCallLog`), its SMS
   are sealed on arrival (`HiddenSms`), the mirrors filter it natively, and the
@@ -131,7 +137,7 @@ Single SQLite database (`communication_app.db`, version 1) managed by `DatabaseH
 - `blocked_numbers.is_spam` / `reported_at` mark «مسدود کردن و گزارش هرزنامه» as opposed to a plain block. One table, not two lists: Google keeps both in the same page and only one of them is a report.
 - `messages.device_sms_id` is the row id of the message inside the device SMS provider (`content://sms`). It is the key of the mirror-sync diff and of global deletes. Null means "no known provider row" (e.g. sent while the app wasn't the default SMS app) — such rows are never deleted by the sync.
 
-**Schema changes need an upgrade now.** Build 203 went to the mentor, so a phone may hold data an earlier build wrote and "reinstall the test phones" is no longer an answer. `DatabaseHelper._createDB` and `SecureStore._onCreate` stay the whole schema for a fresh install; a change to either also raises its version (`AppConstants.databaseVersion`, `SecureStore._schemaVersion`) and adds a step to its `onUpgrade` that keeps every row, pinned by a test that opens the older schema. `secure.db` is at version 2 (`sm_messages.sim`, see `editions.md`); the main database is still at version 1 and has no `onUpgrade` yet — its first change adds one.
+**Schema changes need an upgrade now.** Build 203 went to the mentor, so a phone may hold data an earlier build wrote and "reinstall the test phones" is no longer an answer. `DatabaseHelper._createDB` and `SecureStore._onCreate` stay the whole schema for a fresh install; a change to either also raises its version (`AppConstants.databaseVersion`, `SecureStore._schemaVersion`) and adds a step to its `onUpgrade` that keeps every row, pinned by a test that opens the older schema. `secure.db` is at version 3 for confirmed deletion (see `editions.md`). The main database is at version 1 and its first schema change adds an upgrade step.
 
 ### Contact search
 

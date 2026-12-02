@@ -5,6 +5,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:communication_super_app/core/edition/activation_code.dart';
 import 'package:communication_super_app/core/theme/app_dimensions.dart';
 import 'package:communication_super_app/core/theme/surface_roles.dart';
+import 'package:communication_super_app/core/utils/grouped_code_formatter.dart';
 import '../bloc/edition_bloc.dart';
 
 /// The device code and the field that takes the activation code — the one
@@ -131,7 +132,13 @@ class _ActivationCodeFormState extends State<ActivationCodeForm> {
                 FilteringTextInputFormatter.allow(
                   RegExp(r'[0-9a-fA-F۰-۹٠-٩ \-]'),
                 ),
-                LengthLimitingTextInputFormatter(20),
+                if (ActivationTarget.ofBuild ==
+                    ActivationTarget.interOrganization)
+                  const GroupedCodeFormatter(
+                    maxLength: ActivationCode.activationCodeLength,
+                  )
+                else
+                  LengthLimitingTextInputFormatter(20),
               ],
               style: const TextStyle(fontFamily: 'monospace', letterSpacing: 2),
               decoration: InputDecoration(

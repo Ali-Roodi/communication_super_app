@@ -174,6 +174,8 @@ class SecureMessenger {
       await _queue.delete(queued.map((q) => q.id));
     }
     await _processInbox();
+    await _store.pruneDeletionTombstones();
+    await _flushDeleteControls();
   });
 
   /// SMS from hidden contacts: an encrypted one joins the packet inbox like
@@ -593,6 +595,15 @@ class SecureMessenger {
     var groupChanged = false;
     await _store.db.transaction((txn) async {
       await _store.updateSessionState(txn, phone, session.sid, opened.session);
+      if (opened.kind == SmsPayloadKind.text &&
+          await _store.consumeDeletionTombstone(
+            txn,
+            phone,
+            opened.sid,
+            opened.counter,
+          )) {
+        return;
+      }
       switch (opened.kind) {
         case SmsPayloadKind.text when opened.groupId != null:
           final gid = keyHex(opened.groupId!);
@@ -671,19 +682,51 @@ class SecureMessenger {
           );
           groupChanged = seenGroups.isNotEmpty;
         case SmsPayloadKind.delete:
-          await txn.delete(
-            'sm_messages',
-            where: 'phone = ? AND outgoing = 0 AND sid = ? AND counter = ?',
-            whereArgs: [phone, opened.refSid, opened.refCounter],
-          );
-          groupChanged =
-              await _groups.deleteIncoming(
+        case SmsPayloadKind.deleteRequest:
+          final sid = opened.refSid!;
+          final counter = opened.refCounter!;
+          if (sid == opened.sid && counter >= opened.counter) break;
+          final removed = await _store.deleteIncoming(txn, phone, sid, counter);
+          if (opened.kind == SmsPayloadKind.delete) {
+            groupChanged =
+                await _groups.deleteIncoming(txn, phone, sid, counter) != null;
+          }
+          if (removed == 0 && !groupChanged) {
+            final sessions = await txn.query(
+              'sm_sessions',
+              columns: ['sid'],
+              where: 'phone = ? AND sid = ?',
+              whereArgs: [phone, sid],
+            );
+            if (sessions.isNotEmpty) {
+              await _store.queueDeleteControl(
                 txn,
                 phone,
-                opened.refSid!,
-                opened.refCounter!,
-              ) !=
-              null;
+                sid,
+                counter,
+                DeleteControlKind.tombstone,
+              );
+            }
+          }
+          if (opened.kind == SmsPayloadKind.deleteRequest) {
+            await _store.queueDeleteControl(
+              txn,
+              phone,
+              sid,
+              counter,
+              DeleteControlKind.deleted,
+            );
+          }
+        case SmsPayloadKind.deleted:
+          final sid = opened.refSid!;
+          final counter = opened.refCounter!;
+          await _store.confirmDeletion(txn, phone, sid, counter);
+          groupChanged = await _groups.confirmEphemeralDeletion(
+            txn,
+            phone,
+            sid,
+            counter,
+          );
         case SmsPayloadKind.pqOffer:
         case SmsPayloadKind.pqAccept:
         case SmsPayloadKind.pqDone:
@@ -1052,7 +1095,10 @@ class SecureMessenger {
   /// the next counter: the one that failed never reached anybody).
   Future<void> retry(String id) => _serial(() async {
     final m = await _store.message(id);
-    if (m == null || !m.outgoing || m.status != SecureMessageStatus.failed) {
+    if (m == null ||
+        !m.outgoing ||
+        m.deletePending ||
+        m.status != SecureMessageStatus.failed) {
       return;
     }
     if (m.plain) {
@@ -1077,7 +1123,10 @@ class SecureMessenger {
   });
 
   /// Sends whatever is queued for [phone], or the handshake it needs first.
-  Future<void> flush(String phone) => _serial(() => _flush(phone));
+  Future<void> flush(String phone) => _serial(() async {
+    await _flush(phone);
+    await _flushDeleteControls();
+  });
 
   /// Whether the key bank still holds the key of ours [c] was made with. The
   /// peer's key is not in the bank at all — it was accepted on the
@@ -1531,6 +1580,57 @@ class SecureMessenger {
 
   // ── Seen, delete ─────────────────────────────────────────────────────────
 
+  Future<void> markEphemeralShown(
+    String thread,
+    String id, {
+    bool group = false,
+  }) => _serial(
+    () => group
+        ? _groups.markEphemeralShown(thread, id, _clock())
+        : _store.markEphemeralShown(thread, id, _clock()),
+  );
+
+  static const _deleteRetryDelay = Duration(minutes: 2);
+
+  Future<void> _flushDeleteControls() async {
+    final now = _clock();
+    for (final item in await _store.dueDeleteControls(
+      now - _deleteRetryDelay.inMilliseconds,
+    )) {
+      try {
+        final session = (await _store.sessions(
+          item.phone,
+        )).where((s) => s.sendable).firstOrNull;
+        if (session == null) continue;
+        final sealed = await _crypto.encryptControl(
+          session: session.state,
+          control: item.kind.name,
+          refSid: item.sid,
+          refCounter: item.counter,
+        );
+        final thread = item.group ? null : item.phone;
+        final wire = await _out(sealed.wire, thread: thread);
+        await _store.db.transaction((txn) async {
+          await _store.updateSessionState(
+            txn,
+            item.phone,
+            session.sid,
+            sealed.state,
+          );
+          await _store.markDeleteAttempt(txn, item.id, now);
+        });
+        await _send(
+          item.phone,
+          wire,
+          trackingId: 'dc:${item.id}:$now',
+          thread: thread,
+        );
+      } catch (e) {
+        debugPrint('Sending a deletion control failed: ${e.runtimeType}');
+      }
+    }
+  }
+
   /// The conversation is on screen: its messages are seen. Sends one
   /// «دیده شد» covering everything new (design decision: automatic and
   /// batched — each receipt is an SMS), unless turned off.
@@ -1562,18 +1662,61 @@ class SecureMessenger {
 
   /// The conversation was left: «حذف پس از دیدن» messages that were shown go.
   Future<void> leaveConversation(String phone) => _serial(() async {
-    if (await _store.deleteSeenEphemeral(phone) > 0) _changed(phone);
+    await _removeSeenEphemeral(phone: phone);
   });
 
-  /// «حذف برای هر دو»: our message goes on both phones.
+  /// Recovers a departure interrupted by locking or termination.
+  Future<void> recoverSeenEphemeral() => _serial(() => _removeSeenEphemeral());
+
+  Future<void> _removeSeenEphemeral({String? phone, String? groupId}) async {
+    final removed = await _store.db.transaction((txn) async {
+      final recover = phone == null && groupId == null;
+      final messages = recover || phone != null
+          ? await _store.seenEphemeral(txn, phone)
+          : const <SecureMessage>[];
+      final groups = recover || groupId != null
+          ? await _groups.seenEphemeral(txn, groupId)
+          : const <SecureGroupMessage>[];
+      for (final m in messages) {
+        if (m.sid != null && m.counter != null) {
+          await _store.queueDeleteControl(
+            txn,
+            m.phone,
+            m.sid!,
+            m.counter!,
+            DeleteControlKind.deleted,
+          );
+        }
+        await txn.delete('sm_messages', where: 'id = ?', whereArgs: [m.id]);
+      }
+      for (final m in groups) {
+        if (m.sid != null && m.counter != null) {
+          await _store.queueDeleteControl(
+            txn,
+            m.sender!,
+            m.sid!,
+            m.counter!,
+            DeleteControlKind.deleted,
+            group: true,
+          );
+        }
+        await txn.delete('sg_messages', where: 'id = ?', whereArgs: [m.id]);
+      }
+      return messages.isNotEmpty || groups.isNotEmpty;
+    });
+    if (removed) _changed(phone);
+    if (removed && (phone != null || groupId != null)) {
+      await _flushDeleteControls();
+    }
+  }
+
+  /// «حذف برای هر دو»: keep our copy until the peer confirms removing theirs.
   Future<void> deleteForBoth(String id) => _serial(() async {
     final m = await _store.message(id);
-    if (m == null || !m.outgoing) return;
-    if (m.sid != null && m.counter != null) {
-      await _sendControl(m.phone, 'delete', m.sid!, m.counter!);
-    }
-    await _store.deleteMessage(id);
+    if (m == null || !m.outgoing || m.sid == null || m.counter == null) return;
+    await _store.requestDeletion(m);
     _changed(m.phone);
+    await _flushDeleteControls();
   });
 
   /// «حذف» on this phone only.
@@ -1602,6 +1745,14 @@ class SecureMessenger {
       _ => null,
     };
     if (to == null) return;
+    if (id.startsWith('dc:')) {
+      final parts = id.split(':');
+      if (parts.length != 3 || to == SecureMessageStatus.failed) return;
+      final row = int.tryParse(parts[1]);
+      final at = int.tryParse(parts[2]);
+      if (row != null && at != null) await _store.finishDeleteAttempt(row, at);
+      return;
+    }
     if (id.startsWith('cs:')) {
       // Our session request or upgrade offer: the conversation screen says
       // when one did not go out, and what to do.
@@ -1780,7 +1931,7 @@ class SecureMessenger {
 
   /// The group was left: «حذف پس از دیدن» messages that were shown go.
   Future<void> leaveGroupThread(String groupId) => _serial(() async {
-    if (await _groups.deleteSeenEphemeral(groupId) > 0) _changed(null);
+    await _removeSeenEphemeral(groupId: groupId);
   });
 
   /// «حذف برای هر دو» on a group message of ours: every member's copy.

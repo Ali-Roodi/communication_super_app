@@ -131,6 +131,7 @@ class SecureMessage extends Equatable {
     this.sid,
     this.counter,
     this.deleteAfterSeen = false,
+    this.deletePending = false,
     this.seenAt,
     this.parts,
     this.plain = false,
@@ -153,6 +154,7 @@ class SecureMessage extends Equatable {
   final int? sid;
   final int? counter;
   final bool deleteAfterSeen;
+  final bool deletePending;
 
   /// Incoming: when it was first on screen here.
   final int? seenAt;
@@ -185,6 +187,7 @@ class SecureMessage extends Equatable {
     sid: r['sid'] as int?,
     counter: r['counter'] as int?,
     deleteAfterSeen: r['delete_after_seen'] == 1,
+    deletePending: r['delete_pending'] == 1,
     seenAt: r['seen_at'] as int?,
     parts: r['parts'] as int?,
     plain: r['plain'] == 1,
@@ -203,6 +206,7 @@ class SecureMessage extends Equatable {
     sid,
     counter,
     deleteAfterSeen,
+    deletePending,
     seenAt,
     parts,
     plain,
@@ -210,6 +214,17 @@ class SecureMessage extends Equatable {
     sim,
   ];
 }
+
+enum DeleteControlKind { deleteRequest, deleted, tombstone }
+
+typedef StoredDeleteControl = ({
+  int id,
+  String phone,
+  int sid,
+  int counter,
+  DeleteControlKind kind,
+  bool group,
+});
 
 /// A stored ratchet state or pending handshake.
 class StoredSession {
@@ -578,7 +593,11 @@ class SecureMessageStore {
 
   /// The conversation and everything in it: messages, sessions.
   Future<void> deleteConversation(String phone) => db.transaction((txn) async {
-    for (final table in const ['sm_messages', 'sm_sessions']) {
+    for (final table in const [
+      'sm_messages',
+      'sm_sessions',
+      'sm_delete_controls',
+    ]) {
       await txn.delete(table, where: 'phone = ?', whereArgs: [phone]);
     }
     await txn.delete(
@@ -946,30 +965,177 @@ class SecureMessageStore {
   /// Stamps incoming messages as shown; returns the ones just stamped.
   Future<List<SecureMessage>> markShown(String phone, int now) async {
     return db.transaction((txn) async {
+      const filter =
+          'phone = ? AND outgoing = 0 AND seen_at IS NULL AND delete_after_seen = 0';
       final rows = await txn.query(
         'sm_messages',
-        where: 'phone = ? AND outgoing = 0 AND seen_at IS NULL',
+        where: filter,
         whereArgs: [phone],
       );
       await txn.update(
         'sm_messages',
         {'seen_at': now},
-        where: 'phone = ? AND outgoing = 0 AND seen_at IS NULL',
+        where: filter,
         whereArgs: [phone],
       );
       return rows.map(SecureMessage.fromRow).toList();
     });
   }
 
+  Future<void> markEphemeralShown(String phone, String id, int now) =>
+      db.update(
+        'sm_messages',
+        {'seen_at': now},
+        where:
+            'phone = ? AND id = ? AND outgoing = 0 '
+            'AND delete_after_seen = 1 AND seen_at IS NULL',
+        whereArgs: [phone, id],
+      );
+
   Future<void> deleteMessage(String id) =>
       db.delete('sm_messages', where: 'id = ?', whereArgs: [id]);
 
-  /// «حذف برای هر دو» from the peer: their message [counter] of [sid].
-  Future<int> deleteIncoming(String phone, int sid, int counter) => db.delete(
-    'sm_messages',
-    where: 'phone = ? AND outgoing = 0 AND sid = ? AND counter = ?',
-    whereArgs: [phone, sid, counter],
+  Future<void> requestDeletion(SecureMessage message) =>
+      db.transaction((txn) async {
+        await txn.update(
+          'sm_messages',
+          {'delete_pending': 1},
+          where: 'id = ?',
+          whereArgs: [message.id],
+        );
+        await queueDeleteControl(
+          txn,
+          message.phone,
+          message.sid!,
+          message.counter!,
+          DeleteControlKind.deleteRequest,
+        );
+      });
+
+  Future<void> queueDeleteControl(
+    cipher.DatabaseExecutor txn,
+    String phone,
+    int sid,
+    int counter,
+    DeleteControlKind kind, {
+    bool group = false,
+  }) async {
+    await txn.insert(
+      'sm_delete_controls',
+      {
+        'phone': phone,
+        'sid': sid,
+        'counter': counter,
+        'kind': kind.name,
+        'is_group': group ? 1 : 0,
+      },
+      conflictAlgorithm: kind == DeleteControlKind.deleteRequest
+          ? cipher.ConflictAlgorithm.replace
+          : cipher.ConflictAlgorithm.ignore,
+    );
+  }
+
+  Future<List<StoredDeleteControl>> dueDeleteControls(int retryBefore) async {
+    final rows = await db.query(
+      'sm_delete_controls',
+      where: 'kind != ? AND (attempted_at IS NULL OR attempted_at <= ?)',
+      whereArgs: [DeleteControlKind.tombstone.name, retryBefore],
+      orderBy: 'id',
+    );
+    return [
+      for (final row in rows)
+        (
+          id: row['id'] as int,
+          phone: row['phone'] as String,
+          sid: row['sid'] as int,
+          counter: row['counter'] as int,
+          kind: DeleteControlKind.values.byName(row['kind'] as String),
+          group: row['is_group'] == 1,
+        ),
+    ];
+  }
+
+  Future<void> markDeleteAttempt(cipher.DatabaseExecutor txn, int id, int at) =>
+      txn.update(
+        'sm_delete_controls',
+        {'attempted_at': at},
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+
+  Future<void> finishDeleteAttempt(int id, int at) => db.delete(
+    'sm_delete_controls',
+    where: 'id = ? AND attempted_at = ?',
+    whereArgs: [id, at],
   );
+
+  Future<bool> consumeDeletionTombstone(
+    cipher.DatabaseExecutor txn,
+    String phone,
+    int sid,
+    int counter,
+  ) async =>
+      await txn.delete(
+        'sm_delete_controls',
+        where: 'phone = ? AND sid = ? AND counter = ? AND kind = ?',
+        whereArgs: [phone, sid, counter, DeleteControlKind.tombstone.name],
+      ) !=
+      0;
+
+  Future<void> pruneDeletionTombstones() => db.rawDelete(
+    '''
+    DELETE FROM sm_delete_controls WHERE kind = ? AND NOT EXISTS (
+      SELECT 1 FROM sm_sessions s
+      WHERE s.phone = sm_delete_controls.phone AND s.sid = sm_delete_controls.sid
+    )
+  ''',
+    [DeleteControlKind.tombstone.name],
+  );
+
+  Future<int> deleteIncoming(
+    cipher.DatabaseExecutor txn,
+    String phone,
+    int sid,
+    int counter,
+  ) async {
+    final removed = await txn.delete(
+      'sm_messages',
+      where: 'phone = ? AND outgoing = 0 AND sid = ? AND counter = ?',
+      whereArgs: [phone, sid, counter],
+    );
+    if (removed > 0) {
+      await txn.rawUpdate(
+        '''
+        UPDATE sm_conversations SET unread = (
+          SELECT COUNT(*) FROM sm_messages
+          WHERE phone = ? AND outgoing = 0 AND seen_at IS NULL
+        ) WHERE phone = ?
+      ''',
+        [phone, phone],
+      );
+    }
+    return removed;
+  }
+
+  Future<void> confirmDeletion(
+    cipher.DatabaseExecutor txn,
+    String phone,
+    int sid,
+    int counter,
+  ) async {
+    await txn.delete(
+      'sm_delete_controls',
+      where: 'phone = ? AND sid = ? AND counter = ? AND kind = ?',
+      whereArgs: [phone, sid, counter, DeleteControlKind.deleteRequest.name],
+    );
+    await txn.delete(
+      'sm_messages',
+      where:
+          'phone = ? AND outgoing = 1 AND sid = ? AND counter = ? '
+          'AND (delete_pending = 1 OR delete_after_seen = 1)',
+      whereArgs: [phone, sid, counter],
+    );
+  }
 
   /// Timed messages whose time is up (row 16), in every conversation and
   /// group. Returns how many went.
@@ -1024,12 +1190,16 @@ class SecureMessageStore {
   }
 
   /// «حذف پس از دیدن»: incoming messages that asked for it and were shown.
-  Future<int> deleteSeenEphemeral(String phone) => db.delete(
+  Future<List<SecureMessage>> seenEphemeral(
+    cipher.DatabaseExecutor txn,
+    String? phone,
+  ) async => (await txn.query(
     'sm_messages',
     where:
-        'phone = ? AND outgoing = 0 AND delete_after_seen = 1 AND seen_at IS NOT NULL',
-    whereArgs: [phone],
-  );
+        'outgoing = 0 AND delete_after_seen = 1 AND seen_at IS NOT NULL'
+        '${phone == null ? '' : ' AND phone = ?'}',
+    whereArgs: phone == null ? null : [phone],
+  )).map(SecureMessage.fromRow).toList();
 
   // ── Inbox (packets not processed yet) ──────────────────────────────────────
 

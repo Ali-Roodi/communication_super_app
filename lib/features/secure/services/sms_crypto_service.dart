@@ -230,6 +230,8 @@ enum SmsPayloadKind {
   text,
   seen,
   delete,
+  deleteRequest,
+  deleted,
   groupInfo,
   pqOffer,
   pqAccept,
@@ -536,8 +538,9 @@ class SmsCryptoService {
     'session',
   );
 
-  /// A receipt: [control] is `seen` (everything up to [refCounter] of
-  /// [refSid]) or `delete` (message [refCounter] of [refSid]).
+  /// A control for a message reference. `seen` covers counters up to
+  /// [refCounter] in [refSid]. `delete`, `deleteRequest` and `deleted` name
+  /// a single message.
   Future<SmsSealed> encryptControl({
     required Uint8List session,
     required String control,

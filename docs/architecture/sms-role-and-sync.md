@@ -11,7 +11,7 @@ Part of the architecture notes for this repo. Index and the rules that apply eve
 4. `SmsService.listenToIncomingSms()` subscribes to `NativeSmsService.onSmsReceived`, persists the message and calls `onMessageReceived` → `MessageBloc.add(ReceiveMessage(...))`. The notification is posted natively by `SmsNotifier`, not from here.
 5. The listener is registered at most once per session (`_listening` guard). `MessageBloc` starts it on the first `LoadThreads` event, before the mirror-sync.
 
-**Encrypted SMS (`#E:`) take a different road** in every step above: not written to `content://sms` (`SmsDeliverReceiver` skips it, sends pass `private: true`), not persisted into `messages`, not notified by `SmsNotifier`, skipped by the mirror-sync. The receivers park the ciphertext in `secure_queue` and post a bare «پیام رمز جدید». Details in `editions.md` (phase F).
+**Encrypted SMS (`#E:`) take a different road** in every step above: not written to `content://sms` (`SmsDeliverReceiver` skips it, sends pass `private: true`), not persisted into `messages`, not notified by `SmsNotifier`, skipped by the mirror-sync. The receivers assemble the broadcast's parts and park the ciphertext in `secure_queue` before announcing a message or the channel request that precedes it. Details in `editions.md` (phase F).
 
 **So do a hidden-phonebook contact's SMS, plain or encrypted** (phase G): `SmsDeliverReceiver` skips the provider, `HiddenSms.receive` seals the whole message into `sealed_queue` before either receiver's normal path, `querySms*` filter the number out of the mirror-sync, and `SmsService.sendSms` refuses it (`HIDDEN_NUMBER`). See `editions.md`.
 

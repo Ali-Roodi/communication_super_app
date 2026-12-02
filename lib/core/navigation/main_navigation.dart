@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:communication_super_app/features/secure_sms/bloc/secure_messages_bloc.dart';
 import 'package:communication_super_app/features/secure_sms/screens/secure_inbox_screen.dart';
 import 'package:communication_super_app/features/hidden/screens/hidden_calls_screen.dart';
 
@@ -157,6 +158,7 @@ class _MainNavigationState extends State<MainNavigation>
         // «پیام رمز جدید»: the secure inbox, which asks for the section to be
         // opened if it is locked (the app lock is already behind us here).
         setState(() => _currentIndex = _messagesTab);
+        context.read<SecureMessagesBloc>().add(const SecureRefreshInbox());
         Navigator.of(
           context,
         ).push(MaterialPageRoute(builder: (_) => const SecureInboxScreen()));

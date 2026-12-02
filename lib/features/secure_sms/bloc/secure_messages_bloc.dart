@@ -33,8 +33,8 @@ class _SectionChanged extends SecureMessagesEvent {
 }
 
 /// The native receiver parked an encrypted SMS.
-class _Arrived extends SecureMessagesEvent {
-  const _Arrived();
+class SecureRefreshInbox extends SecureMessagesEvent {
+  const SecureRefreshInbox();
 }
 
 /// The engine changed a conversation ([phone]) or the list (null).
@@ -69,6 +69,14 @@ class SecureOpenThread extends SecureMessagesEvent {
 class SecureCloseThread extends SecureMessagesEvent {
   const SecureCloseThread(this.phone);
   final String phone;
+}
+
+class SecureEphemeralShown extends SecureMessagesEvent {
+  const SecureEphemeralShown(this.thread, this.id, {this.group = false});
+
+  final String thread;
+  final String id;
+  final bool group;
 }
 
 class SecureSendText extends SecureMessagesEvent {
@@ -539,7 +547,7 @@ class SecureMessagesBloc
     _identities = SecureIdentities();
 
     on<_SectionChanged>(_onSection);
-    on<_Arrived>(_onArrived);
+    on<SecureRefreshInbox>(_onArrived);
     on<_Changed>(_onChanged);
     on<_Status>((e, emit) => _guard(() => _messenger.onStatus(e.id, e.status)));
     on<SecureRetryChannel>(
@@ -549,6 +557,12 @@ class SecureMessagesBloc
     on<SecureOpenThread>(_onOpen);
     on<SecureLoadOlder>(_onLoadOlder);
     on<SecureCloseThread>(_onClose);
+    on<SecureEphemeralShown>((e, emit) async {
+      if ((e.group ? _screenGroup : _screenPhone) != e.thread) return;
+      await _guard(
+        () => _messenger.markEphemeralShown(e.thread, e.id, group: e.group),
+      );
+    });
     on<SecureSendText>((e, emit) async {
       final phone = state.openPhone;
       if (phone == null || e.text.trim().isEmpty) return;
@@ -696,7 +710,7 @@ class SecureMessagesBloc
           .distinct()
           .listen((u) => add(_SectionChanged(u))),
       (arrivals ?? NativeSmsService().onSecureArrived).listen(
-        (_) => add(const _Arrived()),
+        (_) => add(const SecureRefreshInbox()),
       ),
       (statuses ?? NativeSmsService().onSmsStatus).listen(
         (s) => add(_Status(s.id, s.status)),
@@ -781,6 +795,7 @@ class SecureMessagesBloc
   bool _loadingOlder = false;
 
   bool get _open => state.status != SecureMessagesStatus.locked;
+  int _reloadSequence = 0;
 
   /// Runs an engine call; a section that locked under it just ends the call.
   Future<void> _guard(Future<void> Function() call) async {
@@ -801,23 +816,27 @@ class SecureMessagesBloc
     _messenger.reset();
     _identities.reset();
     if (!e.unlocked) {
+      _reloadSequence++;
       _expiry?.cancel();
       emit(const SecureMessagesState());
       return;
     }
     emit(state.copyWith(status: SecureMessagesStatus.loading));
+    await _guard(_messenger.recoverSeenEphemeral);
     await _drain();
     // Whatever ran out while the section was locked goes before it is shown.
     await _guard(_messenger.purgeExpired);
     emit(state.copyWith(openPhone: _screenPhone, openGroupId: _screenGroup));
     await _reload(emit);
     final phone = _screenPhone;
-    if (phone != null) {
+    if (phone != null && phone == state.openPhone) {
       await _guard(() => _messenger.markSeen(phone));
       await _guard(() => _messenger.flush(phone));
     }
     final group = _screenGroup;
-    if (group != null) await _guard(() => _messenger.markGroupSeen(group));
+    if (group != null && group == state.openGroupId) {
+      await _guard(() => _messenger.markGroupSeen(group));
+    }
     try {
       final cover = await _messenger.coverMode();
       final sim = await _messenger.smsSim();
@@ -846,11 +865,17 @@ class SecureMessagesBloc
     }
   }
 
-  Future<void> _onArrived(_Arrived e, Emitter<SecureMessagesState> emit) async {
-    if (_open) await _drain();
+  Future<void> _onArrived(
+    SecureRefreshInbox e,
+    Emitter<SecureMessagesState> emit,
+  ) async {
+    if (!_open) return;
+    await _drain();
+    if (_open) await _reload(emit);
   }
 
   Future<void> _reload(Emitter<SecureMessagesState> emit) async {
+    final sequence = ++_reloadSequence;
     try {
       final conversations = await _store.conversations();
       final groups = await _groups.groups();
@@ -877,6 +902,15 @@ class SecureMessagesBloc
           ? null
           : await _store.messages(phone, limit: _openWindow + 1);
       final names = await _displayNames(await _store.names());
+      final sims = await _messenger.threadSims();
+      final covers = await _messenger.threadCovers();
+      final pending = phone == null ? null : await _pending(phone);
+      final channel = phone == null ? null : await _store.channelInfo(phone);
+      if (!_open ||
+          sequence != _reloadSequence ||
+          phone != state.openPhone ||
+          group != state.openGroupId)
+        return;
       emit(
         state.copyWith(
           status: SecureMessagesStatus.ready,
@@ -885,8 +919,8 @@ class SecureMessagesBloc
           ],
           groups: groups,
           names: names,
-          threadSims: await _messenger.threadSims(),
-          threadCovers: await _messenger.threadCovers(),
+          threadSims: sims,
+          threadCovers: covers,
           pins: pins,
           openGroupMessages: groupRows == null
               ? null
@@ -902,8 +936,8 @@ class SecureMessagesBloc
               ? rows.sublist(1)
               : rows,
           openHasMore: rows == null ? null : rows.length > _openWindow,
-          handshakePending: phone == null ? null : await _pending(phone),
-          channel: phone == null ? null : await _store.channelInfo(phone),
+          handshakePending: pending,
+          channel: channel,
         ),
       );
       await _armExpiry();
@@ -931,15 +965,24 @@ class SecureMessagesBloc
     await _reload(emit);
     // Something arrived in the conversation on screen: it is seen now.
     final phone = state.openPhone;
-    if (phone != null && e.phone == phone) {
+    if (phone != null &&
+        phone == _screenPhone &&
+        (e.phone == phone || e.phone == null)) {
       final unseen = state.openMessages.any(
-        (m) => !m.outgoing && m.seenAt == null,
+        (m) => !m.outgoing && !m.deleteAfterSeen && m.seenAt == null,
       );
-      if (unseen) await _guard(() => _messenger.markSeen(phone));
+      final unread = state.conversations.any(
+        (c) => c.phone == phone && c.unread > 0,
+      );
+      if (unseen || unread) await _guard(() => _messenger.markSeen(phone));
     }
     final group = state.openGroupId;
     if (group != null &&
-        state.openGroupMessages.any((m) => !m.outgoing && m.seenAt == null)) {
+        group == _screenGroup &&
+        (state.openGroupMessages.any(
+              (m) => !m.outgoing && !m.deleteAfterSeen && m.seenAt == null,
+            ) ||
+            state.groups.any((g) => g.id == group && g.unread > 0))) {
       await _guard(() => _messenger.markGroupSeen(group));
     }
   }
@@ -953,6 +996,7 @@ class SecureMessagesBloc
     if (state.openPhone != e.phone) _openWindow = _windowPage;
     emit(state.copyWith(openPhone: e.phone));
     await _reload(emit);
+    if (_screenPhone != e.phone) return;
     await _guard(() => _messenger.markSeen(e.phone));
     // A message still queued from an earlier visit goes out now if it can.
     await _guard(() => _messenger.flush(e.phone));
@@ -1045,6 +1089,7 @@ class SecureMessagesBloc
     if (state.openGroupId != e.id) _groupWindow = _windowPage;
     emit(state.copyWith(openGroupId: e.id));
     await _reload(emit);
+    if (_screenGroup != e.id) return;
     await _guard(() => _messenger.markGroupSeen(e.id));
   }
 

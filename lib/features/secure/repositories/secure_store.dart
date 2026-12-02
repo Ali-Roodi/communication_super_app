@@ -48,7 +48,8 @@ class SecureStore {
   /// secure section holds its key and its conversations.
   ///
   /// 2 — `sm_messages.sim`: the SIM an outgoing message left on.
-  static const int _schemaVersion = 2;
+  /// 3 — confirmed deletion and its durable SMS outbox.
+  static const int _schemaVersion = 3;
 
   /// The open database, or null while locked.
   cipher.Database? get database => _db;
@@ -139,8 +140,8 @@ class SecureStore {
 
   /// The schema on a database the tests open themselves (ffi, no SQLCipher).
   @visibleForTesting
-  static Future<void> createSchemaForTest(cipher.Database db) =>
-      _onCreate(db, _schemaVersion);
+  static Future<void> createSchemaForTest(cipher.Database db, {int? version}) =>
+      _onCreate(db, version ?? _schemaVersion);
 
   /// Brings a database of [from] up to the current schema, for the tests.
   @visibleForTesting
@@ -156,6 +157,7 @@ class SecureStore {
     if (oldVersion < 2) {
       await db.execute('ALTER TABLE sm_messages ADD COLUMN sim INTEGER');
     }
+    if (oldVersion < 3) await _createDeletionState(db);
   }
 
   static Future<void> _onCreate(cipher.Database db, int version) async {
@@ -172,8 +174,30 @@ class SecureStore {
     await _createKeyBank(db);
     await _createConversations(db);
     await _createGroups(db);
+    if (version >= 3) await _createDeletionState(db);
     await _createHiddenPhonebook(db);
     await _createIntruderPhotos(db);
+  }
+
+  static Future<void> _createDeletionState(cipher.DatabaseExecutor db) async {
+    await db.execute(
+      'ALTER TABLE sm_messages ADD COLUMN delete_pending INTEGER NOT NULL DEFAULT 0',
+    );
+    await db.execute(
+      'ALTER TABLE sg_deliveries ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0',
+    );
+    await db.execute('''
+      CREATE TABLE sm_delete_controls (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        phone TEXT NOT NULL,
+        sid INTEGER NOT NULL,
+        counter INTEGER NOT NULL,
+        kind TEXT NOT NULL,
+        is_group INTEGER NOT NULL DEFAULT 0,
+        attempted_at INTEGER,
+        UNIQUE (phone, sid, counter, kind)
+      )
+    ''');
   }
 
   /// «بانک کلید» — see `KeyBankRepository`, the only code that reads or

@@ -36,10 +36,13 @@ class SealedInbox {
 
   Future<List<SealedEntry>> open(String kind, Uint8List secret) async {
     final db = await _dbHelper.database;
+    final kinds = kind == kindSms
+        ? [kind, 'sms_protocol', 'sms_silent']
+        : [kind];
     final rows = await db.query(
       AppConstants.sealedQueueTable,
-      where: 'kind = ?',
-      whereArgs: [kind],
+      where: 'kind IN (${List.filled(kinds.length, '?').join(',')})',
+      whereArgs: kinds,
       orderBy: 'id',
     );
     if (rows.isEmpty) return const [];
