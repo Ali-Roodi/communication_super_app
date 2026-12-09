@@ -28,7 +28,7 @@ class _FakeIdentity extends DeviceIdentityService {
 class _MockStorage extends Mock implements FlutterSecureStorage {}
 
 /// An in-memory secure storage behind the mock, so the repository is tested
-/// against real read/write/delete semantics.
+/// against real read/write semantics.
 _MockStorage _storage({Map<String, String>? initial, bool failWrites = false}) {
   final values = <String, String>{...?initial};
   final storage = _MockStorage();
@@ -45,9 +45,6 @@ _MockStorage _storage({Map<String, String>? initial, bool failWrites = false}) {
     values[i.namedArguments[#key] as String] =
         i.namedArguments[#value] as String;
   });
-  when(() => storage.delete(key: any(named: 'key'))).thenAnswer((i) async {
-    values.remove(i.namedArguments[#key] as String);
-  });
   return storage;
 }
 
@@ -55,6 +52,7 @@ void main() {
   group('ActivationRepository', () {
     test('the device code is derived from ANDROID_ID', () async {
       final repo = ActivationRepository(
+        target: ActivationTarget.interOrganization,
         identity: _FakeIdentity(_androidId),
         storage: _storage(),
       );
@@ -63,6 +61,7 @@ void main() {
 
     test('no ANDROID_ID: no device code, cannot activate', () async {
       final repo = ActivationRepository(
+        target: ActivationTarget.interOrganization,
         identity: _FakeIdentity(null),
         storage: _storage(),
       );
@@ -74,6 +73,7 @@ void main() {
     test('a wrong code is refused and nothing is stored', () async {
       final storage = _storage();
       final repo = ActivationRepository(
+        target: ActivationTarget.interOrganization,
         identity: _FakeIdentity(_androidId),
         storage: storage,
       );
@@ -90,6 +90,7 @@ void main() {
     test('the right code activates, stored in normalized form', () async {
       final storage = _storage();
       final repo = ActivationRepository(
+        target: ActivationTarget.interOrganization,
         identity: _FakeIdentity(_androidId),
         storage: storage,
       );
@@ -103,20 +104,11 @@ void main() {
       ).called(1);
     });
 
-    test('deactivate forgets the code', () async {
-      final repo = ActivationRepository(
-        identity: _FakeIdentity(_androidId),
-        storage: _storage(),
-      );
-      await repo.activate(_activationCode);
-      await repo.deactivate();
-      expect(await repo.isActivated(), isFalse);
-    });
-
     test('a stored code does not travel to another device', () async {
       // Storage copied to another phone, or kept across a factory reset
       // (which regenerates ANDROID_ID): the code is re-verified, not trusted.
       final repo = ActivationRepository(
+        target: ActivationTarget.interOrganization,
         identity: _FakeIdentity('9774d56d682e549c'),
         storage: _storage(
           initial: {AppConstants.interOrgActivationKey: _activationCode},
@@ -127,6 +119,7 @@ void main() {
 
     test('a forged stored value is not an activation', () async {
       final repo = ActivationRepository(
+        target: ActivationTarget.interOrganization,
         identity: _FakeIdentity(_androidId),
         storage: _storage(
           initial: {AppConstants.interOrgActivationKey: 'true'},
@@ -141,6 +134,7 @@ void main() {
         () => storage.read(key: any(named: 'key')),
       ).thenThrow(Exception('bad padding'));
       final repo = ActivationRepository(
+        target: ActivationTarget.interOrganization,
         identity: _FakeIdentity(_androidId),
         storage: storage,
       );
@@ -148,35 +142,26 @@ void main() {
     });
   });
 
-  group('EditionBloc (commercial build)', () {
-    test('this test run is the commercial build', () {
-      // The organization branch is decided at compile time and cannot be
-      // exercised here; see app_edition_test.dart.
-      expect(AppEdition.current, AppEdition.commercial);
-    });
+  blocTest<EditionBloc, EditionState>(
+    'commercial ignores an activation event even with a valid code',
+    build: () => EditionBloc(null),
+    act: (bloc) async {
+      bloc.add(const LoadEdition());
+      await Future<void>.delayed(Duration.zero);
+      bloc.add(const ActivateEdition(_activationCode));
+    },
+    expect: () => [
+      const EditionState(edition: AppEdition.commercial, loaded: true),
+    ],
+    verify: (bloc) => expect(bloc.state.hasSecureFeatures, isFalse),
+  );
 
-    blocTest<EditionBloc, EditionState>(
-      'loads as commercial with the device code',
-      build: () => EditionBloc(
-        ActivationRepository(
-          identity: _FakeIdentity(_androidId),
-          storage: _storage(),
-        ),
-      ),
-      act: (bloc) => bloc.add(const LoadEdition()),
-      expect: () => [
-        const EditionState(
-          edition: AppEdition.commercial,
-          deviceCode: _deviceCode,
-          loaded: true,
-        ),
-      ],
-    );
-
+  group('EditionBloc (inter-organizational build)', () {
     blocTest<EditionBloc, EditionState>(
       'loads as inter-organizational when a valid code is stored',
       build: () => EditionBloc(
         ActivationRepository(
+          target: ActivationTarget.interOrganization,
           identity: _FakeIdentity(_androidId),
           storage: _storage(
             initial: {AppConstants.interOrgActivationKey: _activationCode},
@@ -199,6 +184,7 @@ void main() {
       'a device with no identity says so',
       build: () => EditionBloc(
         ActivationRepository(
+          target: ActivationTarget.interOrganization,
           identity: _FakeIdentity(null),
           storage: _storage(),
         ),
@@ -206,7 +192,7 @@ void main() {
       act: (bloc) => bloc.add(const LoadEdition()),
       expect: () => [
         const EditionState(
-          edition: AppEdition.commercial,
+          edition: AppEdition.interOrganization,
           loaded: true,
           deviceCodeUnavailable: true,
         ),
@@ -217,6 +203,7 @@ void main() {
       'each wrong code is a new failure; the right one activates and clears it',
       build: () => EditionBloc(
         ActivationRepository(
+          target: ActivationTarget.interOrganization,
           identity: _FakeIdentity(_androidId),
           storage: _storage(),
         ),
@@ -259,6 +246,7 @@ void main() {
       'a right code that cannot be saved is a save failure, not a wrong code',
       build: () => EditionBloc(
         ActivationRepository(
+          target: ActivationTarget.interOrganization,
           identity: _FakeIdentity(_androidId),
           storage: _storage(failWrites: true),
         ),
@@ -271,36 +259,13 @@ void main() {
       skip: 2, // the load and "checking"
       expect: () => [
         isA<EditionState>()
-            .having((s) => s.edition, 'edition', AppEdition.commercial)
+            .having((s) => s.edition, 'edition', AppEdition.interOrganization)
             .having(
               (s) => s.lastFailure,
               'lastFailure',
               ActivationFailure.saveFailed,
             )
             .having((s) => s.checking, 'checking', isFalse),
-      ],
-    );
-
-    blocTest<EditionBloc, EditionState>(
-      'deactivating returns to the commercial edition',
-      build: () => EditionBloc(
-        ActivationRepository(
-          identity: _FakeIdentity(_androidId),
-          storage: _storage(
-            initial: {AppConstants.interOrgActivationKey: _activationCode},
-          ),
-        ),
-      ),
-      act: (bloc) async {
-        bloc.add(const LoadEdition());
-        await Future<void>.delayed(Duration.zero);
-        bloc.add(const DeactivateInterOrganization());
-      },
-      skip: 1,
-      expect: () => [
-        isA<EditionState>()
-            .having((s) => s.edition, 'edition', AppEdition.commercial)
-            .having((s) => s.hasSecureFeatures, 'hasSecureFeatures', isFalse),
       ],
     );
   });
@@ -360,14 +325,18 @@ void main() {
       },
     );
 
-    test('the commercial build refuses the organization code', () async {
-      final commercial = ActivationRepository(
-        identity: _FakeIdentity(_androidId),
-        storage: _storage(),
-      );
-      expect(commercial.target, ActivationTarget.interOrganization);
-      expect(await commercial.activate(_orgActivationCode), isFalse);
-    });
+    test(
+      'the inter-organizational build refuses the organization code',
+      () async {
+        final interOrg = ActivationRepository(
+          target: ActivationTarget.interOrganization,
+          identity: _FakeIdentity(_androidId),
+          storage: _storage(),
+        );
+        expect(interOrg.target, ActivationTarget.interOrganization);
+        expect(await interOrg.activate(_orgActivationCode), isFalse);
+      },
+    );
   });
 
   group('EditionBloc (organization build)', () {
@@ -377,7 +346,6 @@ void main() {
         identity: _FakeIdentity(_androidId),
         storage: storage,
       ),
-      build: AppEdition.organization,
     );
 
     test('before loading it has no secure features', () {
@@ -442,21 +410,6 @@ void main() {
             .having((s) => s.hasSecureFeatures, 'hasSecureFeatures', isTrue)
             .having((s) => s.lastFailure, 'lastFailure', isNull),
       ],
-    );
-
-    blocTest<EditionBloc, EditionState>(
-      'there is no deactivating an organization APK',
-      build: () => bloc(
-        _storage(initial: {AppConstants.orgActivationKey: _orgActivationCode}),
-      ),
-      act: (bloc) async {
-        bloc.add(const LoadEdition());
-        await Future<void>.delayed(Duration.zero);
-        bloc.add(const DeactivateInterOrganization());
-      },
-      skip: 1,
-      expect: () => <EditionState>[],
-      verify: (bloc) => expect(bloc.state.activated, isTrue),
     );
   });
 }

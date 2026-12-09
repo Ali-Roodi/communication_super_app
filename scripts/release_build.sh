@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
-# Builds a release APK of either edition.
+# Builds the release APK for one edition.
 # POSIX twin of release_build.ps1 — this is the one CI runs.
 #
 #   commercial   (default) the APK uploaded to Bazaar / Myket
-#   organization           the APK handed to an organization directly —
-#                          NEVER uploaded to a store
+#   interOrganization      inter-organizational APK for direct distribution
+#   organization           organization APK for direct distribution
 #
-# See docs/architecture/editions.md for why there are two and why they share
-# one applicationId.
+# See docs/architecture/editions.md for the shared applicationId.
 #
 # WHY THIS EXISTS — versionCode must never repeat.
 #
@@ -26,11 +25,10 @@
 # anywhere, and only ever grows. It does not restart at 1 for a new release
 # branch the way a per-workflow counter does.
 #
-# The organization flavor adds ORGANIZATION_VERSION_CODE_BASE to that count in
-# android/app/build.gradle.kts; this script does not add it, it CHECKS that the
-# APK came out with it (see "manifest check" below).
+# Both direct flavors offset the count in android/app/build.gradle.kts. This
+# script checks the finished APK's versionCode.
 #
-# Usage: scripts/release_build.sh [--flavor commercial|organization] [--skip-verify]
+# Usage: scripts/release_build.sh [--flavor commercial|interOrganization|organization] [--skip-verify]
 
 set -euo pipefail
 
@@ -45,19 +43,19 @@ skip_verify=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --flavor)
-      [[ $# -ge 2 ]] || { echo "--flavor needs a value: commercial | organization" >&2; exit 2; }
+      [[ $# -ge 2 ]] || { echo "--flavor needs a value: commercial | interOrganization | organization" >&2; exit 2; }
       flavor="$2"; shift 2 ;;
     --skip-verify)
       skip_verify=1; shift ;;
     *)
       echo "Unknown argument: $1" >&2
-      echo "Usage: scripts/release_build.sh [--flavor commercial|organization] [--skip-verify]" >&2
+      echo "Usage: scripts/release_build.sh [--flavor commercial|interOrganization|organization] [--skip-verify]" >&2
       exit 2 ;;
   esac
 done
 case "$flavor" in
-  commercial|organization) ;;
-  *) echo "Unknown flavor '$flavor' — expected commercial or organization" >&2; exit 2 ;;
+  commercial|interOrganization|organization) ;;
+  *) echo "Unknown flavor '$flavor' — expected commercial, interOrganization or organization" >&2; exit 2 ;;
 esac
 echo "Edition: $flavor"
 
@@ -78,6 +76,9 @@ echo "Build number from commit count: $build_number"
 if [[ "$flavor" == "organization" ]]; then
   expected_version_code=$((ORGANIZATION_VERSION_CODE_BASE + build_number))
   expected_version_name="${version_name}-org"
+elif [[ "$flavor" == "interOrganization" ]]; then
+  expected_version_code=$((ORGANIZATION_VERSION_CODE_BASE + build_number - 1))
+  expected_version_name="${version_name}-inter"
 else
   expected_version_code="$build_number"
   expected_version_name="$version_name"
@@ -95,7 +96,8 @@ echo
 flutter build apk --release --flavor "$flavor" \
   --build-name="$version_name" --build-number="$build_number"
 
-apk="$repo/build/app/outputs/flutter-apk/app-$flavor-release.apk"
+apk_flavor="$(printf '%s' "$flavor" | tr '[:upper:]' '[:lower:]')"
+apk="$repo/build/app/outputs/flutter-apk/app-$apk_flavor-release.apk"
 [[ -f "$apk" ]] || { echo "APK not found at $apk" >&2; exit 1; }
 
 # --- Android SDK --------------------------------------------------------------
@@ -118,9 +120,7 @@ build_tool() {
 # --- manifest check ---------------------------------------------------------
 # The edition is decided by two numbers in the built manifest, so they are read
 # back out of the APK rather than trusted from the command line: the package
-# name (both editions MUST be ir.hamrasan.app, or a store stops recognising the
-# install) and the versionCode band (an organization APK below the base is one
-# a store would "update" into the commercial app).
+# name (all editions use ir.hamrasan.app) and the versionCode for the edition.
 if [[ "$skip_verify" -eq 0 ]]; then
   aapt2="$(build_tool aapt2)"
   if [[ -z "$aapt2" ]]; then
@@ -220,9 +220,9 @@ echo "APK          $apk"
 echo "versionName  $expected_version_name"
 echo "versionCode  $expected_version_code"
 echo
-if [[ "$flavor" == "organization" ]]; then
-  echo "ORGANIZATION APK - direct distribution only. NEVER upload it to a store."
-  echo "Record it in the organization history table of docs/architecture/editions.md."
+if [[ "$flavor" != "commercial" ]]; then
+  echo "DIRECT DISTRIBUTION ONLY - NEVER upload this APK to a store."
+  echo "Record it in the release history of docs/architecture/editions.md."
 else
   echo "Record versionCode in the history table of docs/publishing/store-release.md."
 fi

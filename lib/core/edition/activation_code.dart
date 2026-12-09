@@ -5,33 +5,32 @@ import 'package:communication_super_app/core/utils/blake3.dart';
 
 /// What an activation code opens. The derivation is one; only the app id the
 /// device code is interleaved with differs, so a code issued for one edition
-/// is refused by the other — and the organization APK, which an outsider must
-/// not be able to use (matrix row 1), cannot be opened with a code the
-/// commercial app accepts.
+/// is refused by the other.
 enum ActivationTarget {
-  /// The commercial build becoming the inter-organizational edition. `111111`
-  /// is `Activation.getConstantAppId()` of the mentor's generator — fixed.
-  interOrganization(appId: '111111'),
+  /// `111111` is the fixed app id in the mentor's generator.
+  interOrganization(edition: AppEdition.interOrganization, appId: '111111'),
 
   /// The organization APK, which does nothing until activated. Ours — the
   /// mentor's generator has no such edition: issued only by `tools/keybank`
   /// (its CLI and the panel's «فعال‌سازی نسخهٔ سازمانی»).
-  organization(appId: '222222');
+  organization(edition: AppEdition.organization, appId: '222222');
 
-  const ActivationTarget({required this.appId});
+  const ActivationTarget({required this.edition, required this.appId});
+
+  final AppEdition edition;
 
   /// Interleaved with the device code, one character after each of its six.
   final String appId;
 
-  /// The one this binary activates. A compile-time constant, like
-  /// [AppEdition.current].
-  static const ActivationTarget ofBuild = kOrganizationBuild
+  /// The activation target for this APK. Commercial has no target.
+  static const ActivationTarget? ofBuild = kOrganizationBuild
       ? ActivationTarget.organization
-      : ActivationTarget.interOrganization;
+      : kInterOrganizationBuild
+      ? ActivationTarget.interOrganization
+      : null;
 }
 
-/// The activation code: what unlocks the inter-organizational edition in the
-/// commercial build, and what opens the organization APK at all.
+/// The activation code that opens one of the two direct-distribution APKs.
 ///
 /// **MIRROR of the mentor's Windows code generator** — and of `Activation.java`
 /// in the earlier S2MS app, which is what that generator was written against.

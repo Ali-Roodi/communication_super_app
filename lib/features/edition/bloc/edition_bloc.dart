@@ -17,21 +17,12 @@ class LoadEdition extends EditionEvent {
   const LoadEdition();
 }
 
-/// Checks [code] against this device and, on a match, activates: the
-/// inter-organizational edition in the commercial build, the app itself in the
-/// organization build.
+/// Checks [code] against this device and the edition being activated.
 class ActivateEdition extends EditionEvent {
   final String code;
   const ActivateEdition(this.code);
   @override
   List<Object?> get props => [code];
-}
-
-/// Drops back to the commercial edition. The stored code is forgotten, so the
-/// same code (it does not change for a device) activates it again. Commercial
-/// build only: an organization APK has nothing to fall back to.
-class DeactivateInterOrganization extends EditionEvent {
-  const DeactivateInterOrganization();
 }
 
 // ── State ───────────────────────────────────────────────────────────────────
@@ -48,16 +39,10 @@ enum ActivationFailure {
 }
 
 class EditionState extends Equatable {
-  /// The edition the app is in right now: [AppEdition.organization] for an
-  /// organization build — activated or not, see [activated] — and for the
-  /// commercial build either [AppEdition.commercial] or, after activation,
-  /// [AppEdition.interOrganization].
+  /// The edition fixed by the APK.
   final AppEdition edition;
 
-  /// A stored activation code verified against this device. In the commercial
-  /// build it is the same fact as [edition] being inter-organizational; in the
-  /// organization build it is what lets the app open at all
-  /// (`OrganizationActivationGate`).
+  /// A stored activation code verified for this device and edition.
   final bool activated;
 
   /// The code the user reads to the mentor. Null until loaded, or on a device
@@ -91,17 +76,10 @@ class EditionState extends Equatable {
   });
 
   /// The editions that carry the secure features (lock icon, encrypted SMS,
-  /// hidden phonebook). What later phases branch on. An organization APK that
-  /// is not activated has none — the gate keeps it closed anyway; this keeps
-  /// the secure section closed even behind the gate.
-  bool get hasSecureFeatures => switch (edition) {
-    AppEdition.commercial => false,
-    AppEdition.interOrganization => true,
-    AppEdition.organization => activated,
-  };
+  /// hidden phonebook) require a verified code on either direct edition.
+  bool get hasSecureFeatures => edition != AppEdition.commercial && activated;
 
   EditionState copyWith({
-    AppEdition? edition,
     bool? activated,
     String? deviceCode,
     bool? loaded,
@@ -111,7 +89,7 @@ class EditionState extends Equatable {
     bool clearLastFailure = false,
     int? failedAttempts,
   }) => EditionState(
-    edition: edition ?? this.edition,
+    edition: edition,
     activated: activated ?? this.activated,
     deviceCode: deviceCode ?? this.deviceCode,
     loaded: loaded ?? this.loaded,
@@ -138,37 +116,33 @@ class EditionState extends Equatable {
 
 /// The edition the running app is in, and whether it is activated.
 ///
-/// The build decides between commercial and organization at compile time
-/// ([AppEdition.current]); this bloc adds activation on top: commercial →
-/// inter-organizational, and organization not-yet-usable → usable. Every
-/// edition-dependent screen reads it.
+/// Commercial has no activation repository. Each direct APK receives only
+/// its own target's repository and retains that edition throughout activation.
 class EditionBloc extends Bloc<EditionEvent, EditionState> {
-  EditionBloc(this._repository, {AppEdition build = AppEdition.current})
-    : _build = build,
-      super(EditionState(edition: build)) {
+  EditionBloc(this._repository)
+    : super(
+        EditionState(
+          edition: _repository?.target.edition ?? AppEdition.commercial,
+        ),
+      ) {
     on<LoadEdition>(_onLoad);
     on<ActivateEdition>(_onActivate);
-    on<DeactivateInterOrganization>(_onDeactivate);
   }
 
-  final ActivationRepository _repository;
-
-  /// [AppEdition.current] outside tests.
-  final AppEdition _build;
-
-  bool get _isCommercialBuild => _build == AppEdition.commercial;
-
-  /// The edition an activation (or its absence) leaves the app in.
-  AppEdition _editionFor({required bool activated}) => _isCommercialBuild
-      ? (activated ? AppEdition.interOrganization : AppEdition.commercial)
-      : _build;
+  final ActivationRepository? _repository;
 
   Future<void> _onLoad(LoadEdition event, Emitter<EditionState> emit) async {
-    final deviceCode = await _repository.deviceCode();
-    final activated = deviceCode != null && await _repository.isActivated();
+    if (state.loaded) return;
+    final repository = _repository;
+    if (repository == null) {
+      emit(state.copyWith(loaded: true));
+      return;
+    }
+    final deviceCode = await repository.deviceCode();
+    final activated = deviceCode != null && await repository.isActivated();
+    if (state.loaded) return;
     emit(
       state.copyWith(
-        edition: _editionFor(activated: activated),
         activated: activated,
         deviceCode: deviceCode,
         deviceCodeUnavailable: deviceCode == null,
@@ -181,11 +155,18 @@ class EditionBloc extends Bloc<EditionEvent, EditionState> {
     ActivateEdition event,
     Emitter<EditionState> emit,
   ) async {
-    if (state.checking || state.activated) return;
+    final repository = _repository;
+    if (repository == null ||
+        !state.loaded ||
+        state.deviceCodeUnavailable ||
+        state.checking ||
+        state.activated) {
+      return;
+    }
     emit(state.copyWith(checking: true));
     ActivationFailure? failure;
     try {
-      if (!await _repository.activate(event.code)) {
+      if (!await repository.activate(event.code)) {
         failure = ActivationFailure.wrongCode;
       }
     } catch (_) {
@@ -194,7 +175,6 @@ class EditionBloc extends Bloc<EditionEvent, EditionState> {
     emit(
       failure == null
           ? state.copyWith(
-              edition: _editionFor(activated: true),
               activated: true,
               checking: false,
               clearLastFailure: true,
@@ -205,22 +185,6 @@ class EditionBloc extends Bloc<EditionEvent, EditionState> {
               lastFailure: failure,
               failedAttempts: state.failedAttempts + 1,
             ),
-    );
-  }
-
-  Future<void> _onDeactivate(
-    DeactivateInterOrganization event,
-    Emitter<EditionState> emit,
-  ) async {
-    if (!_isCommercialBuild) return;
-    await _repository.deactivate();
-    emit(
-      state.copyWith(
-        edition: AppEdition.commercial,
-        activated: false,
-        clearLastFailure: true,
-        failedAttempts: 0,
-      ),
     );
   }
 }

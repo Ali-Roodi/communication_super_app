@@ -6,7 +6,7 @@ SMS app and default dialer — in three editions:
 | Edition | Delivered as |
 |---|---|
 | **تجاری** (commercial) | The store APK (بازار / مایکت) |
-| **بین‌سازمانی** (inter-organizational) | The commercial APK, unlocked in the app by an activation code |
+| **بین‌سازمانی** (inter-organizational) | Its own direct APK, activated on first launch |
 | **سازمانی** (organization) | A separate APK, distributed directly, that opens only with its own activation code |
 
 The two secure editions add a secure section with its own PIN, post-quantum
@@ -25,6 +25,7 @@ release scripts and the Windows tool).
 ```bash
 flutter pub get
 flutter run                          # commercial (the default flavor)
+flutter run --flavor interOrganization # inter-organizational
 flutter run --flavor organization    # organization
 flutter analyze
 flutter test
@@ -34,6 +35,7 @@ Release APKs — every check run, versionCode from git:
 
 ```bash
 scripts/release_build.sh                        # the store APK
+scripts/release_build.sh --flavor interOrganization # the inter-organizational APK
 scripts/release_build.sh --flavor organization  # the organization APK (never to a store)
 ```
 

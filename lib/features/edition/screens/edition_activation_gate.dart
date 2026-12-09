@@ -6,20 +6,19 @@ import 'package:communication_super_app/core/theme/app_dimensions.dart';
 import '../bloc/edition_bloc.dart';
 import '../widgets/activation_code_form.dart';
 
-/// Keeps the organization APK closed until this device is activated (matrix
-/// row 1, «جلوگیری از توزیع غیرمجاز»): an APK passed on to someone the
-/// organization never gave a code to opens on this screen and nothing else.
+/// Keeps either direct-distribution APK closed until this device is activated.
 ///
 /// It sits below the call coordinator and above the PIN, so nothing of the
 /// app — PIN setup, the permission requests, the default-app roles — is
 /// reached before the code is in; the roles in particular, so an inactive
-/// install never becomes the phone's SMS app or dialer. In the commercial
-/// build it is a pass-through the compiler removes ([kOrganizationBuild]).
-class OrganizationActivationGate extends StatelessWidget {
-  const OrganizationActivationGate({
+/// install never becomes the phone's SMS app or dialer. Commercial goes
+/// directly to the child.
+class EditionActivationGate extends StatelessWidget {
+  const EditionActivationGate({
     super.key,
     required this.child,
-    @visibleForTesting this.enabled = kOrganizationBuild,
+    @visibleForTesting
+    this.enabled = kInterOrganizationBuild || kOrganizationBuild,
   });
 
   final Widget child;
@@ -34,16 +33,17 @@ class OrganizationActivationGate extends StatelessWidget {
         // One secure-storage read and one channel call: blank, not a spinner
         // (nothing on the way in draws one).
         if (!state.loaded) return const Scaffold();
-        if (!state.activated) return const OrganizationActivationScreen();
+        if (!state.activated) return _EditionActivationScreen(state.edition);
         return child;
       },
     );
   }
 }
 
-/// The organization APK's first screen until it is activated.
-class OrganizationActivationScreen extends StatelessWidget {
-  const OrganizationActivationScreen({super.key});
+class _EditionActivationScreen extends StatelessWidget {
+  const _EditionActivationScreen(this.edition);
+
+  final AppEdition edition;
 
   @override
   Widget build(BuildContext context) {
@@ -63,18 +63,19 @@ class OrganizationActivationScreen extends StatelessWidget {
               ),
               const SizedBox(height: AppDimensions.paddingMd),
               Text(
-                'فعال‌سازی هم‌رسان سازمانی',
+                'فعال‌سازی هم‌رسان ${edition.label}',
                 style: theme.textTheme.headlineSmall,
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: AppDimensions.paddingXl),
-              const ActivationCodeForm(
+              ActivationCodeForm(
+                groupByFive: edition == AppEdition.interOrganization,
                 intro:
                     'این نسخه پیش از استفاده باید روی این گوشی فعال شود. کد '
                     'دستگاه زیر را به مسئول سازمان بدهید و کد فعال‌سازی‌ای را '
                     'که می‌گیرید، این‌جا وارد کنید.',
                 unavailableText:
-                    'شناسه این دستگاه خوانده نشد؛ هم‌رسان سازمانی روی این '
+                    'شناسه این دستگاه خوانده نشد؛ هم‌رسان ${edition.label} روی این '
                     'دستگاه فعال نمی‌شود.',
               ),
             ],

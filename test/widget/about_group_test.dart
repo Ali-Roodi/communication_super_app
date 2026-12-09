@@ -1,60 +1,17 @@
 import 'package:communication_super_app/core/edition/activation_code.dart';
+import 'package:communication_super_app/core/widgets/google_list.dart';
 import 'package:communication_super_app/features/edition/bloc/edition_bloc.dart';
 import 'package:communication_super_app/features/edition/repositories/activation_repository.dart';
-import 'package:communication_super_app/features/edition/screens/inter_org_activation_screen.dart';
-import 'package:communication_super_app/features/edition/services/device_identity_service.dart';
 import 'package:communication_super_app/features/settings/widgets/about_group.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mocktail/mocktail.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
-const _androidId = '3f6c1e0b9a27d845';
-const _deviceCode = '33b957';
-
-class _FakeIdentity extends DeviceIdentityService {
-  @override
-  Future<String?> androidId() async => _androidId;
-}
-
-class _MockStorage extends Mock implements FlutterSecureStorage {}
-
-FlutterSecureStorage _memoryStorage() {
-  final values = <String, String>{};
-  final storage = _MockStorage();
-  when(
-    () => storage.read(key: any(named: 'key')),
-  ).thenAnswer((i) async => values[i.namedArguments[#key] as String]);
-  when(
-    () => storage.write(
-      key: any(named: 'key'),
-      value: any(named: 'value'),
-    ),
-  ).thenAnswer((i) async {
-    values[i.namedArguments[#key] as String] =
-        i.namedArguments[#value] as String;
-  });
-  when(() => storage.delete(key: any(named: 'key'))).thenAnswer((i) async {
-    values.remove(i.namedArguments[#key] as String);
-  });
-  return storage;
-}
-
-Future<void> _pump(WidgetTester tester, {bool activated = false}) async {
-  final repository = ActivationRepository(
-    identity: _FakeIdentity(),
-    storage: _memoryStorage(),
+Future<void> _pump(WidgetTester tester, [ActivationTarget? target]) async {
+  final bloc = EditionBloc(
+    target == null ? null : ActivationRepository(target: target),
   );
-  if (activated) {
-    final code = ActivationCode.activationCodeFor(
-      _deviceCode,
-      target: repository.target,
-    );
-    expect(await repository.activate(code), isTrue);
-  }
-  final bloc = EditionBloc(repository)..add(const LoadEdition());
   addTearDown(bloc.close);
   await tester.pumpWidget(
     BlocProvider.value(
@@ -63,13 +20,6 @@ Future<void> _pump(WidgetTester tester, {bool activated = false}) async {
     ),
   );
   await tester.pumpAndSettle();
-}
-
-Future<void> _tapVersion(WidgetTester tester, int times) async {
-  for (var i = 0; i < times; i++) {
-    await tester.tap(find.text('نسخه'));
-    await tester.pump(const Duration(milliseconds: 100));
-  }
 }
 
 void main() {
@@ -83,41 +33,29 @@ void main() {
     );
   });
 
-  group('the store build', () {
-    testWidgets('names no other edition', (tester) async {
-      await _pump(tester);
-      expect(find.text('نوع نسخه'), findsNothing);
-      expect(find.textContaining('بین‌سازمانی'), findsNothing);
-    });
-
-    testWidgets('four taps on «نسخه» do nothing, and say nothing', (
-      tester,
-    ) async {
-      await _pump(tester);
-      await _tapVersion(tester, AboutGroup.activationTaps - 1);
-      await tester.pumpAndSettle();
-      expect(find.byType(InterOrgActivationScreen), findsNothing);
-      expect(find.byType(SnackBar), findsNothing);
-    });
-
-    testWidgets('the fifth tap opens the activation screen', (tester) async {
-      await _pump(tester);
-      await _tapVersion(tester, AboutGroup.activationTaps);
-      await tester.pumpAndSettle();
-      expect(find.byType(InterOrgActivationScreen), findsOneWidget);
-    });
+  testWidgets('commercial has no edition label or activation shortcut', (
+    tester,
+  ) async {
+    await _pump(tester);
+    final version = find.widgetWithText(SettingsRow, 'نسخه');
+    expect(tester.widget<SettingsRow>(version).onTap, isNull);
+    for (var i = 0; i < 6; i++) {
+      await tester.tap(version);
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text('نسخه'), findsOneWidget);
+    expect(find.text('نوع نسخه'), findsNothing);
+    expect(find.textContaining('فعال‌سازی'), findsNothing);
   });
 
-  group('after activation', () {
-    testWidgets('«نوع نسخه» names the edition and opens the same screen', (
-      tester,
-    ) async {
-      await _pump(tester, activated: true);
-      expect(find.text('نوع نسخه'), findsOneWidget);
-      expect(find.text('بین‌سازمانی'), findsOneWidget);
-      await tester.tap(find.text('نوع نسخه'));
-      await tester.pumpAndSettle();
-      expect(find.byType(InterOrgActivationScreen), findsOneWidget);
-    });
+  testWidgets('direct editions display a read-only edition label', (
+    tester,
+  ) async {
+    for (final target in ActivationTarget.values) {
+      await _pump(tester, target);
+      final row = find.widgetWithText(SettingsRow, 'نوع نسخه');
+      expect(tester.widget<SettingsRow>(row).onTap, isNull);
+      expect(find.text(target.edition.label), findsOneWidget);
+    }
   });
 }

@@ -136,7 +136,11 @@ class _FakeStore implements SecureStore {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-EditionState _edition(AppEdition e) => EditionState(edition: e, loaded: true);
+EditionState _edition(AppEdition e) => EditionState(
+  edition: e,
+  loaded: true,
+  activated: e != AppEdition.commercial,
+);
 
 void main() {
   group('PinAttemptLimiter', () {

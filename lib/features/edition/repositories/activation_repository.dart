@@ -5,8 +5,7 @@ import 'package:communication_super_app/core/constants/app_constants.dart';
 import 'package:communication_super_app/core/edition/activation_code.dart';
 import '../services/device_identity_service.dart';
 
-/// Whether this install is activated for [target] — the inter-organizational
-/// edition in the commercial build, the app itself in the organization build.
+/// Device-bound activation for one direct-distribution edition.
 ///
 /// What is stored is the **activation code itself**, not an "activated" flag,
 /// and it is re-verified against the device's own identity on every read. So
@@ -15,7 +14,7 @@ import '../services/device_identity_service.dart';
 /// regenerates ANDROID_ID — fails the check and reads as not activated.
 class ActivationRepository {
   ActivationRepository({
-    this.target = ActivationTarget.ofBuild,
+    required this.target,
     DeviceIdentityService? identity,
     FlutterSecureStorage? storage,
   }) : _identity = identity ?? DeviceIdentityService(),
@@ -71,8 +70,6 @@ class ActivationRepository {
     await _storage.write(key: _key, value: code);
     return true;
   }
-
-  Future<void> deactivate() => _storage.delete(key: _key);
 
   /// A storage failure (a Keystore key invalidated by a restore, say) reads as
   /// "not activated": the user can enter the code again, whereas guessing

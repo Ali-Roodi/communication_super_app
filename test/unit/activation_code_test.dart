@@ -198,7 +198,7 @@ void main() {
     test('the app ids are the documented ones', () {
       expect(_inter.appId, '111111'); // the mentor's generator — fixed
       expect(_org.appId, '222222');
-      expect(ActivationTarget.ofBuild, _inter); // a test run is commercial
+      expect(ActivationTarget.ofBuild, isNull); // a test run is commercial
     });
   });
 }

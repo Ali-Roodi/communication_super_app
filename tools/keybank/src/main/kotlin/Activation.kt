@@ -24,7 +24,7 @@ import org.bouncycastle.crypto.digests.Blake3Digest
 object Activation {
     /** What a code opens. **MIRROR of `ActivationTarget` in the app.** */
     enum class Target(val appId: String) {
-        /** The commercial app becoming the inter-organizational edition. */
+        /** The inter-organizational APK. */
         INTER_ORGANIZATION("111111"),
 
         /** The organization APK, which opens nothing until activated. */

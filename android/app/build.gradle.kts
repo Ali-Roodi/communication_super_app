@@ -25,7 +25,7 @@ val keystoreProperties = Properties().apply {
     }
 }
 
-// versionCode band of the `organization` flavor — see the Editions block in
+// versionCode band for direct distribution — see the Editions block in
 // `android {}` below. The platform's ceiling is 2_100_000_000, which leaves the
 // organization edition 100 million releases of headroom above the base, and the
 // commercial edition (the plain commit count) everything below it.
@@ -102,39 +102,21 @@ android {
 
     // ── Editions ─────────────────────────────────────────────────────────────
     //
-    // Two APKs, ONE applicationId. Read docs/architecture/editions.md first.
-    //
-    //  * `commercial`   — the store build (Bazaar / Myket). The inter-
-    //                     organizational edition is not an APK of its own: it
-    //                     is this build after an in-app activation code.
-    //  * `organization` — distributed as a direct APK, never through a store.
-    //
-    // Both keep `ir.hamrasan.app` on purpose: a store decides "is this app
-    // installed" by package name, and it must say «نصب است» whichever edition
-    // is on the phone. Both are signed with the same key (signingConfigs below
-    // is shared), so the package manager treats them as one app.
-    //
-    // What keeps the store from ever replacing an organization install is the
-    // VERSION CODE, not the package name. The commercial build's versionCode is
-    // the git commit count (scripts/release_build.*); the organization build
-    // lives in a band above anything that count can reach. A store only offers
-    // an update whose versionCode is greater than the installed one, and the
-    // package manager refuses a lower one outright (INSTALL_FAILED_VERSION_
-    // DOWNGRADE) — so neither the store nor a sideloaded commercial APK can
-    // land on top of an organization install, while organization updates
-    // (base + a larger commit count) install over each other normally.
-    //
-    // The band is applied HERE, to every build type of the flavor, and not in
-    // the release script: a debug or ad-hoc organization APK built with a
-    // commit-count versionCode would be exactly the install a store could
-    // "update" into the commercial app.
-    //
-    // MIRRORED in scripts/release_build.sh and scripts/release_build.ps1,
-    // which check the built APK's versionCode against the same base.
+    // Three APKs share the package and release key so an in-place install keeps
+    // app data. Commercial is the store build. Both direct editions stay in
+    // the high versionCode band for every build type, so Android rejects a
+    // commercial update over either one. Inter-org is one below organization
+    // when built from the same revision. See docs/architecture/editions.md.
+    // Keep the release_build scripts' manifest checks in sync with this block.
     flavorDimensions += "edition"
     productFlavors {
         create("commercial") {
             dimension = "edition"
+        }
+        create("interOrganization") {
+            dimension = "edition"
+            versionCode = ORGANIZATION_VERSION_CODE_BASE + flutter.versionCode - 1
+            versionNameSuffix = "-inter"
         }
         create("organization") {
             dimension = "edition"
@@ -146,9 +128,7 @@ android {
         }
     }
 
-    // The two bands must never meet: a commercial versionCode at or above the
-    // base would read as an organization build to anything comparing them, and
-    // an organization one past the platform ceiling does not install at all.
+    // Keep store codes below both direct editions and all codes installable.
     // Fail the configuration here rather than an install on somebody's phone.
     val maxBaseVersionCode = MAX_ANDROID_VERSION_CODE - ORGANIZATION_VERSION_CODE_BASE
     check(flutter.versionCode in 1..maxBaseVersionCode) {

@@ -8,217 +8,90 @@ Part of the architecture notes for this repo. Index and the rules that apply eve
 > commercial store launch only) or scattered into the other area notes; they link
 > here instead. Its history is the log at the end of this file.
 
-هم‌رسان is one codebase and three editions, delivered as **two APKs**:
+هم‌رسان is one codebase with three Gradle flavors and three APKs.
 
-| Edition | How it reaches a phone | What it is in the code |
-|---|---|---|
-| تجاری (commercial) | Bazaar / Myket | Gradle flavor `commercial` |
-| بین‌سازمانی (inter-organizational) | the commercial APK, unlocked in-app by an activation code | a *runtime* state of the commercial build (phase B) — **not** a flavor |
-| سازمانی (organization) | a direct APK, never a store | Gradle flavor `organization` |
+| Edition | Distribution | Gradle flavor | versionCode (same revision) |
+|---|---|---|---|
+| تجاری (commercial) | Bazaar / Myket | `commercial` | `N` |
+| بین‌سازمانی (inter-organizational) | Direct APK | `interOrganization` | `2_000_000_000 + N - 1` |
+| سازمانی (organization) | Direct APK | `organization` | `2_000_000_000 + N` |
+
+`N` is the release commit count, or the pubspec build number locally.
 
 The feature split per edition is the mentor's matrix in `docs/پیوست فنی.docx`
-(priorities are the **cell colours**: magenta 1, green 2, light blue 3, yellow 4,
-black = not in that edition). Decision, 1405/08/05: row 30's organization cell
-(stored as `D86DCB`, a light purple) is **priority 1** — purple counts as
-magenta; seen receipts stay in the organization build. Row 1
-(activation code) is green for inter-organization **and** organization.
+(priorities are the cell colours: magenta 1, green 2, light blue 3, yellow 4,
+black = unavailable). Decision, 1405/08/05: row 30's organization cell
+(`D86DCB`, light purple) counts as priority 1, so seen receipts stay in the
+organization build. Both direct editions require activation (row 1). Cover
+text (row 31) stays organization-only.
 
-## One applicationId, one signing key
+## Package identity, upgrades and market isolation
 
-Both flavors install as **`ir.hamrasan.app`** and are signed with the **same
-release key** (`signingConfigs.release` is shared). This is a requirement, not a
-shortcut: a store decides «نصب است» by package name, and it must say so whichever
-edition is on the phone. Per-edition ids (`.org`, `.inter`) would make the store
-treat each edition as a different, uninstalled app.
+All three APKs share `ir.hamrasan.app` and the release signing key. An
+in-place upgrade keeps the app's local data and Android roles. The editions
+occupy one install slot on a device. App info distinguishes the direct APKs
+by `-inter` and `-org` suffixes in `versionName`.
 
-Because the package and key are shared, the package manager sees one app. That is
-also what lets a commercial install be converted to the organization edition by
-installing the organization APK over it **with its data intact** (verified on a
-device: PIN, call log, roles all survive).
+Every build type of the direct flavors uses the high versionCode band. The
+store's commercial APK always has a lower code, so it cannot update either
+direct edition. Android refuses the lower code on a release install. Only
+`commercial` is distributed through the stores. Keep both direct APKs on the
+same source revision for the one-code gap. The range check in Gradle keeps the
+bands disjoint and the organization code at or below 2,100,000,000.
 
-## The versionCode band — what keeps the store off an organization install
+A new commercial APK ignores an activation previously stored by the
+commercial build. To preserve access to that user's secure section, install
+the inter-organizational APK over the existing install. It reuses the saved
+device-bound code and the existing secure-section data. If a valid code was
+never saved, the first screen asks for one. The organization APK validates
+its own code even when installed over an activated inter-organizational build.
 
-The organization edition must never be "updated" into the commercial one — not
-by a store, not by a sideloaded APK. Package name and key cannot provide that
-(they are shared on purpose); the **versionCode** does:
+The direct editions share the high band and can replace one another if Android
+accepts the new versionCode. Distribute the intended APK to each cohort. Tests
+that need to go back to a lower release code should use isolated test data.
+An ordinary in-place downgrade to the commercial APK is unavailable, so keep
+the package installed when upgrading users with existing data.
 
-| Flavor | versionCode |
-|---|---|
-| `commercial` | `N` = `git rev-list --count HEAD` (release scripts), `+1` from pubspec locally |
-| `organization` | `2_000_000_000 + N` |
+## Edition selection and activation
 
-- A store only offers an update whose versionCode is **greater** than the
-  installed one, so it never offers the commercial build to an organization
-  phone.
-- The package manager refuses a lower versionCode outright. Verified on an
-  emulator: installing the commercial APK over an organization install fails
-  with `INSTALL_FAILED_VERSION_DOWNGRADE: Update version code 127 is older than
-  current 2000000127` and the organization install is untouched.
-- Organization updates (`base + a larger N`) install over each other normally,
-  data kept (verified: 2000000127 → 2000000128).
-- The platform ceiling is 2_100_000_000, so the band leaves 100 million
-  releases of headroom. `build.gradle.kts` **fails the configuration** if `N`
-  leaves `1..100_000_000`, rather than letting the two bands meet.
+Flutter's compile-time `appFlavor` selects `AppEdition.current`.
+`AppEdition.verifyBuildFlavor()` checks the mapping on launch. A flavorless
+test and the pubspec default select commercial. That APK has no activation
+target, no activation shortcut in «درباره برنامه», and no secure-section
+access. Both direct editions show a read-only edition label there.
+Crash reporting remains compiled out of `organization`.
 
-**The band is applied in Gradle, to every build type of the flavor** — debug and
-profile included. A debug organization APK with a plain commit-count versionCode
-is exactly the install a store could "update" into the commercial app. Do not
-move the addition into the release scripts.
+`EditionActivationGate` runs before `AuthWrapperScreen`. A fresh direct
+install shows its edition's device code as the first screen, before PIN setup,
+permission requests and default-app-role prompts. The call coordinator remains
+above authentication to handle system calls for a device that already holds the
+dialer role. Both direct editions keep their identity throughout activation and
+`EditionState.hasSecureFeatures` requires a verified code.
 
-`versionNameSuffix = "-org"` makes the edition visible in the system's App info
-page; a secure edition names itself in Settings → «درباره برنامه» → «نوع نسخه».
-
-**Consequence for anyone testing:** once an organization APK is on a phone, a
-commercial build cannot be installed on it again without uninstalling (release
-builds are not debuggable, so `adb install -d` does not help). Test the
-organization flavor on an emulator or a dedicated phone, not on a daily-driver
-test device holding real data.
-
-## Build-time edition in Dart — `AppEdition`
-
-`lib/core/edition/app_edition.dart`.
-
-- `AppEdition.current` / `kOrganizationBuild` are **compile-time constants**
-  derived from Flutter's `appFlavor` (which the Gradle plugin sets from the
-  variant being built). Branching on them lets the AOT compiler drop the other
-  edition's code entirely: in a build that is handed to an organization's
-  security reviewer, "hidden behind an `if`" is not the same as "absent".
-- `AppEdition.verifyBuildFlavor()` runs first thing in `main` and throws on a
-  flavor name it does not know. `kOrganizationBuild` can only tell
-  "organization" from "anything else"; this check is what makes "anything else"
-  mean exactly "commercial" — a Gradle flavor added without its Dart
-  counterpart must not start with a guessed feature set.
-- A flavor-less run (`flutter test`) is the commercial edition.
-- `pubspec.yaml` sets `default-flavor: commercial`, so a bare `flutter run` /
-  `flutter build apk` is the store build; the organization APK is always asked
-  for explicitly with `--flavor organization`.
-
-### What differs between the flavors today
-
-- **Crash reporting is compiled out of the organization edition**
-  (`CrashReporting.isAvailable` is false whatever DSN was passed). That build is
-  handed over on the promise that nothing on it talks to a third-party server.
-- «نوع نسخه» in «درباره برنامه» (`AboutGroup`): the secure editions only.
-- **The organization APK opens nothing until activated** (matrix row 1, see
-  «Organization activation» below); the commercial build opens its activation
-  screen from five taps on «نسخه» instead.
-- «متن پوششی» (row 31) is offered only in the organization build.
-
-Everything else — the manifest included — is identical: `aapt2 dump xmltree` of
-the two APKs differs **only** in `versionCode` / `versionName`. When an edition
-needs a permission or component the other must not carry, put it in a
-flavor-specific manifest (`android/app/src/<flavor>/AndroidManifest.xml`), so
-that, for example, an organization-only permission never appears in the APK a
-store reviews.
-
-## Inter-organizational activation (phase B)
-
-The commercial build becomes the inter-organizational edition by an offline
-activation code. **The format is the mentor's existing one, kept exactly**
-(design decision) so his Windows generator keeps working unchanged:
+The offline derivation stays compatible with the mentor's Windows generator.
 
 | Step | Value |
 |---|---|
-| device code | BLAKE3(`ANDROID_ID` bytes), first **3** bytes, lowercase hex → 6 chars |
-| interleave | `d0 1 d1 1 d2 1 d3 1 d4 1 d5 1` (app id `111111`) → 12 chars |
-| activation code | BLAKE3(interleaved), first **5** bytes, lowercase hex → 10 chars |
+| Device code | First 3 bytes of BLAKE3 of the UTF-8 Android ID, encoded as 6 hexadecimal characters |
+| Target | Interleave the device code with `111111` for inter-organizational or `222222` for organization |
+| Activation code | First 5 bytes of BLAKE3 of the interleaved string, encoded as 10 hexadecimal characters |
 
-This is `Activation.java` from the earlier S2MS app (QKSMS fork); nothing in
-that source ever *called* it, so the generator is the source of truth.
+`ActivationCode` normalizes copied separators, letter case and Persian or
+Arabic-Indic digits. The inter-organizational field uses the key bank's
+`GroupedCodeFormatter` to format typed or pasted input as `XXXXX-XXXXX`.
+Organization keeps its existing input behavior. The form distinguishes an
+incorrect code from a valid code that could not be saved.
 
-- **`lib/core/utils/blake3.dart`** — pure-Dart BLAKE3 (hash mode, XOF). Pinned
-  in `blake3_test.dart` to 19 vectors produced by running the S2MS
-  `Blake3.java` itself (official test-vector input pattern, lengths across every
-  block/chunk/tree boundary, 131-byte output). The Java class matches the
-  official BLAKE3 vectors (`""` → `af1349b9…`, `"abc"` → `6437b3ac…`).
-- **`lib/core/edition/activation_code.dart`** — the derivation, the tolerant
-  `normalize` (case, spaces, dashes, Persian/Arabic-Indic digits, ZWNJ/bidi
-  marks) and a constant-time compare. **MIRROR of the Windows generator.**
-  Reference triples in `activation_code_test.dart` come from the Java code.
-- **`DeviceIdentityHandler.kt`** (channel `…/device_identity`) hands Dart the
-  raw `ANDROID_ID`; everything else is Dart. No permission needed. Scoped to
-  (signing key, user, device) since Android 8 → same for both flavors;
-  regenerated by a factory reset → activation must be redone after one.
-- **`ActivationRepository`** stores the **code itself** in secure storage
-  (`inter_org_activation_code`) and re-verifies it against the current device on
-  every read: a forged value, storage copied to another phone, or a factory
-  reset all read as "not activated". An unreadable store reads as not activated.
-- **`EditionBloc`** (global, `lazy: false`) — the *effective* edition.
-  `AppEdition` now has three values; `AppEdition.current` (the build) is never
-  `interOrganization`. `state.hasSecureFeatures` is what later phases branch
-  on. A wrong code and a right-but-unsaveable code are different failures
-  (`ActivationFailure`), because telling a user a correct code is wrong sends
-  them back to the mentor for a code that will not change.
-- **UI:** Settings → «درباره برنامه» → **five taps on «نسخه»**, at most 2 s
-  apart and with no hint on the way (commercial build only; compiled out of the
-  organization build; design decision, the mentor's request 1405/08/15: a visible
-  «تبدیل به بین‌سازمانی» in a store app draws attention) →
-  `InterOrgActivationScreen`: device code (Latin, LTR, monospace, copy), the code
-  field (Latin keyboard, forgiving input, and automatic `4-4-2` grouping
-  through the key bank's `GroupedCodeFormatter`), «غیرفعال کردن» with confirmation.
-  «نوع نسخه» shows the effective edition and exists only in the secure editions:
-  the store build names no other edition. Once activated, tapping it opens the
-  same screen.
+`ActivationRepository` re-verifies the code in secure storage against the
+current device. It uses `inter_org_activation_code` or `org_activation_code`
+according to the edition. `ANDROID_ID` is scoped to the signing key, user and
+device on Android 8+. A factory reset requires a new code. Dart and JVM tests
+pin the derivation to the independent reference vectors. The issuer panel can
+generate both targets. The CLI uses `activation <device>` and
+`activation <device> --organization`.
 
-**Known limit, accepted:** the derivation is in the APK and the constant is
-public, so anyone who reverse-engineers the store APK can mint codes. There is
-no server and no revocation. The project chose compatibility with the existing
-generator over a stronger scheme.
-
-Verified on devices (1405/07/05): emulator device code `4dde22` and test phone
-`b60966` were activated with codes computed by the **Java** reference
-(`66f7450092`, `9c4a48e93a`), i.e. independently of the Dart code; a wrong
-code was rejected; activation survived a cold start; deactivation returned to
-commercial; the organization build shows no activation row. The test phone was
-left deactivated. **Still open:** one end-to-end check with the mentor's actual
-Windows app (`b60966` → expected `9c4a48e93a`).
-
-### Organization activation (matrix row 1, 1405/08/05)
-
-Row 1 («کد فعال‌سازی برای جلوگیری از توزیع غیرمجاز») is green for the
-organization edition too. Decisions: **its code is separate** from the
-inter-organizational one, and it is **issued from the same Windows panel**, in
-a menu of its own.
-
-- **Same derivation, another app id.** `ActivationTarget` (in
-  `activation_code.dart`): `interOrganization` = `111111` (the mentor's, fixed),
-  `organization` = **`222222`** (ours — the mentor's generator has no such
-  edition, so only `tools/keybank` issues it). The device code is the same for
-  both; a code for one is refused by the other (pinned both ways in
-  `activation_code_test.dart` and `ActivationTest`). `ActivationTarget.ofBuild`
-  is a compile-time constant from `kOrganizationBuild`.
-- **Its own storage key** (`AppConstants.orgActivationKey`,
-  `org_activation_code`). An organization APK installed over an activated
-  commercial one inherits that storage; the inter-organizational code must not
-  open it, and it does not — `ActivationRepository(target:)` reads only its
-  target's key and verifies with its target's app id.
-- **What "not activated" means: the app does not open.**
-  `OrganizationActivationGate` sits in `main.dart` below `CallUiCoordinator`
-  and above `AuthWrapperScreen`, so PIN setup, `PermissionGate` and the
-  default-app roles are never reached first — an inactive install never becomes
-  the SMS app or the dialer. It renders blank while loading (no spinner), then
-  `OrganizationActivationScreen` (no app bar, no way past it), then the app. In
-  the commercial build it is a pass-through the compiler drops.
-- **`EditionBloc`** now reads the device code and the activation in both builds.
-  `EditionState.activated` is the verified fact; `edition` stays `organization`
-  in the organization build either way, and `hasSecureFeatures` is `activated`
-  there (so the secure section stays closed even behind the gate). The event is
-  `ActivateEdition`; `DeactivateInterOrganization` is ignored in the
-  organization build (nothing to fall back to). The build is a constructor
-  parameter (`build:`, default `AppEdition.current`) so tests can drive the
-  organization path.
-- **The form is shared** (`widgets/activation_code_form.dart`:
-  `ActivationCodeForm`, `DeviceCodeCard`) between `InterOrgActivationScreen` and
-  `OrganizationActivationScreen`.
-- **Panel** (MSI 1.6.0): the rail has «فعال‌سازی بین‌سازمانی» and
-  «فعال‌سازی سازمانی», one `ActivationState` each. «فایل کلید اعضا» asks which
-  app the member runs («برنامهٔ عضو», kept across a batch) so the code on the
-  delivery and its sheet — label and steps — are that edition's.
-  `Delivery.target` is known only right after an issue; a re-opened member's
-  sheet gives both paths. CLI: `activation <device> --organization`.
-- **Known limit**, the same as phase B's: the app id is in the APK. And a
-  factory reset (new ANDROID_ID) needs a new code — the organization APK is
-  closed until then.
+The offline derivation and app IDs are public and there is no revocation.
+These are existing limits of the compatible activation scheme.
 
 ## The secure section (phase C)
 
@@ -1404,25 +1277,26 @@ below are the project's own and say so in the mentor report.
 
 ```bash
 scripts/release_build.sh                          # commercial (store)
+scripts/release_build.sh --flavor interOrganization # inter-organizational (direct APK)
 scripts/release_build.sh --flavor organization    # organization (direct APK)
 ```
 
-PowerShell: `.\scripts\release_build.ps1 [-Flavor organization]`.
+PowerShell: `.\scripts\release_build.ps1 [-Flavor interOrganization|organization]`.
 
-The APK lands in `build/app/outputs/flutter-apk/app-<flavor>-release.apk`.
+The APK lands in `build/app/outputs/flutter-apk/app-<lowercase-flavor>-release.apk`.
 Besides the existing signature guard, the scripts now read the **built manifest
 back** with `aapt2 dump badging` and refuse the APK unless the package is
 `ir.hamrasan.app` and the versionCode / versionName are exactly what the flavor
 must produce. `APPLICATION_ID` and `ORGANIZATION_VERSION_CODE_BASE` there are a
 **mirror of `android/app/build.gradle.kts` — change them together.**
 
-The organization APK is **never** uploaded to a store. Record each one handed out
-below.
+Only the commercial APK goes to a store. Record direct builds below.
 
-### Organization APK history
+### Direct APK history
 
 | Date | versionCode | versionName | Handed to |
 |---|---|---|---|
+| 1405/09/18 | 2000000211 / 2000000212 | 1.0.0-inter / 1.0.0-org | Signed local test builds from the working tree. |
 | 1405/09/11 | 2000000211 | 1.0.0-org | Prepared for mentor review. Signed release verified from the working tree on `21d157d`. |
 | — | — | — | none yet (2000000165 built 1405/07/25, `e0e7994`; 2000000176 built 1405/08/05 with the activation gate; 2000000194 built 1405/08/13, `065d201`; 2000000200 built 1405/08/13, `07a42c2`; 2000000203 built 1405/08/15, `2618e61`, for the delivery folder; 2000000207 built 1405/08/20 from the working tree on `b495723` with the mentor's eight secure-messaging changes, installed over 203 on the Samsung with its data kept; none handed out yet) |
 

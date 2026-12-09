@@ -1,12 +1,11 @@
-# Builds a release APK of either edition.
+# Builds the release APK for one edition.
 # PowerShell twin of release_build.sh - change the two together.
 #
 #   commercial   (default) the APK uploaded to Bazaar / Myket
-#   organization           the APK handed to an organization directly -
-#                          NEVER uploaded to a store
+#   interOrganization      inter-organizational APK for direct distribution
+#   organization           organization APK for direct distribution
 #
-# See docs/architecture/editions.md for why there are two and why they share
-# one applicationId.
+# See docs/architecture/editions.md for the shared applicationId.
 #
 # WHY THIS EXISTS - versionCode must never repeat.
 #
@@ -25,21 +24,21 @@
 # anywhere, and only ever grows. It does not restart at 1 for a new release
 # branch the way a per-workflow counter does.
 #
-# The organization flavor adds ORGANIZATION_VERSION_CODE_BASE to that count in
-# android/app/build.gradle.kts; this script does not add it, it CHECKS that the
-# APK came out with it (see "manifest check" below).
+# Both direct flavors offset the count in android/app/build.gradle.kts. This
+# script checks the finished APK's versionCode.
 #
 # Usage:
 #   .\scripts\release_build.ps1                          # commercial, verified
+#   .\scripts\release_build.ps1 -Flavor interOrganization # inter-org, verified
 #   .\scripts\release_build.ps1 -Flavor organization     # organization, verified
 #   .\scripts\release_build.ps1 -SkipVerify              # build only
 #
 # Record the versionCode this prints: commercial builds in
-# docs/publishing/store-release.md, organization builds in
+# docs/publishing/store-release.md, direct builds in
 # docs/architecture/editions.md.
 
 param(
-    [ValidateSet('commercial', 'organization')]
+    [ValidateSet('commercial', 'interOrganization', 'organization', IgnoreCase = $false)]
     [string]$Flavor = 'commercial',
     [switch]$SkipVerify
 )
@@ -89,6 +88,9 @@ Write-Host "Build number from commit count: $buildNumber" -ForegroundColor Green
 if ($Flavor -eq 'organization') {
     $expectedVersionCode = $OrganizationVersionCodeBase + $buildNumber
     $expectedVersionName = "$versionName-org"
+} elseif ($Flavor -eq 'interOrganization') {
+    $expectedVersionCode = $OrganizationVersionCodeBase + $buildNumber - 1
+    $expectedVersionName = "$versionName-inter"
 } else {
     $expectedVersionCode = $buildNumber
     $expectedVersionName = $versionName
@@ -110,7 +112,8 @@ Write-Host ''
 Invoke-Native { flutter build apk --release --flavor $Flavor --build-name=$versionName --build-number=$buildNumber } | ForEach-Object { Write-Host $_ }
 if ($LASTEXITCODE -ne 0) { throw 'flutter build failed' }
 
-$apk = Join-Path $repo "build\app\outputs\flutter-apk\app-$Flavor-release.apk"
+$apkFlavor = $Flavor.ToLowerInvariant()
+$apk = Join-Path $repo "build\app\outputs\flutter-apk\app-$apkFlavor-release.apk"
 if (-not (Test-Path $apk)) { throw "APK not found at $apk" }
 
 # --- Android SDK --------------------------------------------------------------
@@ -139,9 +142,7 @@ function Find-BuildTool([string]$name) {
 # --- manifest check ---------------------------------------------------------
 # The edition is decided by two numbers in the built manifest, so they are read
 # back out of the APK rather than trusted from the command line: the package
-# name (both editions MUST be ir.hamrasan.app, or a store stops recognising the
-# install) and the versionCode band (an organization APK below the base is one
-# a store would "update" into the commercial app).
+# name (all editions use ir.hamrasan.app) and the versionCode for the edition.
 if (-not $SkipVerify) {
     $aapt2 = Find-BuildTool 'aapt2.exe'
     if (-not $aapt2) { throw "aapt2 not found under '$sdk' - manifest UNVERIFIED" }
@@ -232,9 +233,9 @@ Write-Host "APK          $apk  ($size MB)"
 Write-Host "versionName  $expectedVersionName"
 Write-Host "versionCode  $expectedVersionCode"
 Write-Host ''
-if ($Flavor -eq 'organization') {
-    Write-Host 'ORGANIZATION APK - direct distribution only. NEVER upload it to a store.' -ForegroundColor Yellow
-    Write-Host 'Record it in the organization history table of docs/architecture/editions.md.'
+if ($Flavor -ne 'commercial') {
+    Write-Host 'DIRECT DISTRIBUTION ONLY - NEVER upload this APK to a store.' -ForegroundColor Yellow
+    Write-Host 'Record it in the release history of docs/architecture/editions.md.'
 } else {
     Write-Host 'Record versionCode in the history table of docs/publishing/store-release.md.'
 }

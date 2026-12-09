@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:communication_super_app/core/edition/activation_code.dart';
 import 'package:communication_super_app/features/authentication/bloc/auth_bloc.dart';
 import 'package:communication_super_app/features/authentication/bloc/auth_event.dart';
 import 'package:communication_super_app/features/authentication/repositories/auth_repository.dart';
@@ -48,14 +49,16 @@ class AppBlocProviders extends StatelessWidget {
     return MultiBlocProvider(
       providers: [
         BlocProvider(create: (context) => ThemeBloc()..add(const LoadTheme())),
-        // Eager: which edition the app is in decides what later screens offer
-        // (the lock icon, encrypted SMS), so it is answered at startup rather
-        // than on the first screen that happens to ask. One secure-storage
-        // read and one channel call, and none at all in an organization build.
+        // Check activation before building the app in either direct edition.
+        // Commercial never reads or writes an activation code.
         BlocProvider(
           lazy: false,
-          create: (context) =>
-              EditionBloc(ActivationRepository())..add(const LoadEdition()),
+          create: (context) {
+            const target = ActivationTarget.ofBuild;
+            return EditionBloc(
+              target == null ? null : ActivationRepository(target: target),
+            )..add(const LoadEdition());
+          },
         ),
         BlocProvider(
           create: (context) =>

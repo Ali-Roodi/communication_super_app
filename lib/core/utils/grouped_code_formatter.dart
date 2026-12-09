@@ -2,15 +2,14 @@ import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 
-/// Types a key-bank code or key-file password in groups of four —
-/// `ABCD-EFGH-…`, as the issuance panel prints them — with the dashes put in
-/// by the field, never by the user.
+/// Inserts dashes between groups of characters in a code or password.
+/// Key-bank codes and passwords use groups of four by default.
 ///
 /// Only letters and digits mean anything to the app (`Canon.keyFilePassword`,
 /// `MemberCode.read`): case, dashes and spaces are ignored there. So the field
 /// keeps exactly that — Latin letters upper-cased, Persian and Arabic digits
 /// turned into Latin ones — drops everything else, and lays the result out
-/// again on every edit. A dash appears as soon as a group of four is complete,
+/// again on every edit. A dash appears as soon as a group is complete,
 /// so the user sees where the next group starts.
 ///
 /// Two edits need care, and both are handled here:
@@ -22,13 +21,14 @@ import 'package:flutter/services.dart';
 ///   something before it, not by offset, so typing or deleting in the middle
 ///   of a code does not throw it to the end.
 class GroupedCodeFormatter extends TextInputFormatter {
-  const GroupedCodeFormatter({required this.maxLength});
+  const GroupedCodeFormatter({required this.maxLength, this.groupSize = 4})
+    : assert(groupSize > 0);
 
   /// How many letters and digits the field accepts (16 for a code, 20 for a
   /// key-file password). Anything typed or pasted past it is dropped.
   final int maxLength;
 
-  static const int group = 4;
+  final int groupSize;
   static const String separator = '-';
 
   /// Whether [unit] (a UTF-16 code unit) is a letter or digit the app reads.
@@ -62,11 +62,11 @@ class GroupedCodeFormatter extends TextInputFormatter {
   String layout(String chars) {
     final out = StringBuffer();
     for (var i = 0; i < chars.length; i++) {
-      if (i > 0 && i % group == 0) out.write(separator);
+      if (i > 0 && i % groupSize == 0) out.write(separator);
       out.write(chars[i]);
     }
     if (chars.isNotEmpty &&
-        chars.length % group == 0 &&
+        chars.length % groupSize == 0 &&
         chars.length < maxLength) {
       out.write(separator);
     }
@@ -110,7 +110,7 @@ class GroupedCodeFormatter extends TextInputFormatter {
     );
     final text = layout(chars);
     final dashes = separator.allMatches(text).length;
-    final int offset = before + math.min(before ~/ group, dashes);
+    final int offset = before + math.min(before ~/ groupSize, dashes);
     return TextEditingValue(
       text: text,
       selection: TextSelection.collapsed(offset: offset),

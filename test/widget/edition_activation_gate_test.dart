@@ -3,7 +3,7 @@ import 'package:communication_super_app/core/edition/activation_code.dart';
 import 'package:communication_super_app/core/edition/app_edition.dart';
 import 'package:communication_super_app/features/edition/bloc/edition_bloc.dart';
 import 'package:communication_super_app/features/edition/repositories/activation_repository.dart';
-import 'package:communication_super_app/features/edition/screens/organization_activation_gate.dart';
+import 'package:communication_super_app/features/edition/screens/edition_activation_gate.dart';
 import 'package:communication_super_app/features/edition/services/device_identity_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -49,22 +49,23 @@ const _app = Text('the app');
 Future<EditionBloc> _pump(
   WidgetTester tester, {
   bool enabled = true,
+  ActivationTarget target = ActivationTarget.organization,
   Map<String, String>? stored,
   String? androidId = _androidId,
 }) async {
   final bloc = EditionBloc(
     ActivationRepository(
-      target: ActivationTarget.organization,
+      target: target,
       identity: _FakeIdentity(androidId),
       storage: _memoryStorage(stored),
     ),
-    build: AppEdition.organization,
   )..add(const LoadEdition());
+  addTearDown(bloc.close);
   await tester.pumpWidget(
     BlocProvider.value(
       value: bloc,
       child: MaterialApp(
-        home: OrganizationActivationGate(enabled: enabled, child: _app),
+        home: EditionActivationGate(enabled: enabled, child: _app),
       ),
     ),
   );
@@ -148,7 +149,55 @@ void main() {
 
   testWidgets('the commercial build passes straight through', (tester) async {
     expect(kOrganizationBuild, isFalse);
+    expect(kInterOrganizationBuild, isFalse);
     await _pump(tester, enabled: false);
+    expect(find.text('the app'), findsOneWidget);
+  });
+
+  testWidgets('inter-org formats two groups of five in one field', (
+    tester,
+  ) async {
+    final bloc = await _pump(
+      tester,
+      target: ActivationTarget.interOrganization,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('فعال‌سازی هم‌رسان بین‌سازمانی'), findsOneWidget);
+    expect(find.text('the app'), findsNothing);
+    expect(bloc.state.hasSecureFeatures, isFalse);
+    final field = find.byType(TextField);
+    expect(field, findsOneWidget);
+    final controller = tester.widget<TextField>(field).controller!;
+    await tester.enterText(field, '۰C۳۱۰');
+    await tester.pump();
+    expect(controller.text, '0C310-');
+    expect(tester.widget<FilledButton>(_activate).onPressed, isNull);
+    await tester.enterText(field, '۰C۳۱۰a۲۲۷۷');
+    await tester.pump();
+    expect(controller.text, '0C310-A2277');
+    await tester.tap(_activate);
+    await tester.pumpAndSettle();
+    expect(find.text('the app'), findsOneWidget);
+    expect(bloc.state.hasSecureFeatures, isTrue);
+  });
+
+  testWidgets('pasted codes stay grouped and only the right edition opens', (
+    tester,
+  ) async {
+    await _pump(tester, target: ActivationTarget.interOrganization);
+    await tester.pumpAndSettle();
+    final field = find.byType(TextField);
+    await tester.enterText(field, 'A3D4E-C8C14');
+    await tester.pump();
+    expect(tester.widget<TextField>(field).controller!.text, 'A3D4E-C8C14');
+    await tester.tap(_activate);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('کد فعال‌سازی درست نیست'), findsOneWidget);
+    expect(find.text('the app'), findsNothing);
+    await tester.enterText(field, '0c310 a2277');
+    await tester.pump();
+    await tester.tap(_activate);
+    await tester.pumpAndSettle();
     expect(find.text('the app'), findsOneWidget);
   });
 }

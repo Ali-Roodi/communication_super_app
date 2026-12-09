@@ -20,6 +20,7 @@ class ActivationCodeForm extends StatefulWidget {
     super.key,
     required this.intro,
     required this.unavailableText,
+    required this.groupByFive,
   });
 
   /// What to do with the device code, above it.
@@ -27,6 +28,8 @@ class ActivationCodeForm extends StatefulWidget {
 
   /// Shown instead of the form when the device has no identity.
   final String unavailableText;
+
+  final bool groupByFive;
 
   @override
   State<ActivationCodeForm> createState() => _ActivationCodeFormState();
@@ -132,10 +135,10 @@ class _ActivationCodeFormState extends State<ActivationCodeForm> {
                 FilteringTextInputFormatter.allow(
                   RegExp(r'[0-9a-fA-F۰-۹٠-٩ \-]'),
                 ),
-                if (ActivationTarget.ofBuild ==
-                    ActivationTarget.interOrganization)
+                if (widget.groupByFive)
                   const GroupedCodeFormatter(
                     maxLength: ActivationCode.activationCodeLength,
+                    groupSize: 5,
                   )
                 else
                   LengthLimitingTextInputFormatter(20),
