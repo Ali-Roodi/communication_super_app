@@ -38,7 +38,7 @@ class ScheduledDeliveryService {
     HiddenBridge hidden = const HiddenBridge(),
   }) : _repository = repository ?? ScheduledMessageRepository(),
        _smsService = smsService ?? SmsService(),
-       _random = random ?? Random(),
+       _random = random ?? Random.secure(),
        _hidden = hidden;
 
   /// Sends every schedule due at [now]. Never throws.

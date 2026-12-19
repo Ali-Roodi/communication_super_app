@@ -23,6 +23,7 @@ class PinErrorText extends StatefulWidget {
   final DateTime? lockedUntil;
   final TextStyle? style;
   final int? maxLines;
+  final DateTime Function() now;
 
   const PinErrorText({
     super.key,
@@ -30,6 +31,7 @@ class PinErrorText extends StatefulWidget {
     this.lockedUntil,
     this.style,
     this.maxLines,
+    @visibleForTesting this.now = DateTime.now,
   });
 
   @override
@@ -65,7 +67,7 @@ class _PinErrorTextState extends State<PinErrorText> {
   Duration? get _remaining {
     final until = widget.lockedUntil;
     if (until == null) return null;
-    final left = until.difference(DateTime.now());
+    final left = until.difference(widget.now());
     return left > Duration.zero ? left : null;
   }
 

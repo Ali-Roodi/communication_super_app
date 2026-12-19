@@ -182,15 +182,19 @@ class ContactGroupsHandler(private val context: Context) {
             .map { it.id }
         if (groupIds.isEmpty()) return emptyList()
         val out = LinkedHashSet<String>()
-        context.contentResolver.query(
-            ContactsContract.Data.CONTENT_URI,
-            arrayOf(ContactsContract.Data.CONTACT_ID),
-            "${ContactsContract.Data.MIMETYPE} = ? AND " +
-                "${GroupMembership.GROUP_ROW_ID} IN (${groupIds.joinToString(",")})",
-            arrayOf(GroupMembership.CONTENT_ITEM_TYPE),
-            null,
-        )?.use { c ->
-            while (c.moveToNext()) out.add(c.getString(0))
+        for (page in groupIds.chunked(500)) {
+            val markers = List(page.size) { "?" }.joinToString(",")
+            val arguments = arrayOf(GroupMembership.CONTENT_ITEM_TYPE, *page.map(Long::toString).toTypedArray())
+            context.contentResolver.query(
+                ContactsContract.Data.CONTENT_URI,
+                arrayOf(ContactsContract.Data.CONTACT_ID),
+                "${ContactsContract.Data.MIMETYPE} = ? AND " +
+                    "${GroupMembership.GROUP_ROW_ID} IN ($markers)",
+                arguments,
+                null,
+            )?.use { c ->
+                while (c.moveToNext()) out.add(c.getString(0))
+            }
         }
         return out.toList()
     }

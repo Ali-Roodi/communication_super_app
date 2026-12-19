@@ -195,6 +195,9 @@ cannot know: telecom's `EXTRA_CLEAR_MISSED_CALLS_INTENT` (kept, and fired from
 goes with our cards) and `EXTRA_NOTIFICATION_COUNT == 0`, a refresh saying
 another app has read them.
 
+Android protects this broadcast. The receiver accepts the clear action only
+when its `PendingIntent` was created by the system UID used by Telecom.
+
 `cancelSystemMissedCallNotification` stays: it does a *different* job — marking
 the missed calls read in the call log, which is what makes an OEM dialer
 (Samsung's, on the SM A336E) drop its duplicate — but it is a race by

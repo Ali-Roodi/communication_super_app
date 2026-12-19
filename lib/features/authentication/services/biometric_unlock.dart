@@ -1,4 +1,5 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:communication_super_app/core/services/credential_storage.dart';
 
 import 'package:communication_super_app/core/constants/app_constants.dart';
 import 'package:communication_super_app/core/services/app_handoff.dart';
@@ -55,7 +56,7 @@ enum BiometricEnableOutcome {
 ///   only, with «ورود با رمز» as its way out.
 class BiometricUnlock {
   BiometricUnlock({FlutterSecureStorage? storage, AuthRepository? auth})
-    : _storage = storage ?? const FlutterSecureStorage(),
+    : _storage = storage ?? credentialStorage,
       _auth = auth ?? AuthRepository();
 
   final FlutterSecureStorage _storage;

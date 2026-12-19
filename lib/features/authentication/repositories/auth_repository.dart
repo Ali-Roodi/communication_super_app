@@ -4,11 +4,11 @@ import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/auth_type.dart';
 import '../models/pin_policy.dart';
 import 'package:communication_super_app/core/constants/app_constants.dart';
+import 'package:communication_super_app/core/services/credential_storage.dart';
 import 'package:communication_super_app/features/security/services/intruder_reporter.dart';
 import 'pin_attempt_limiter.dart';
 import '../services/app_lock_platform.dart';
@@ -17,7 +17,7 @@ class AuthRepository {
   AuthRepository({PinAttemptLimiter? limiter})
     : _limiter = limiter ?? PinAttemptLimiter();
 
-  final FlutterSecureStorage _storage = const FlutterSecureStorage();
+  final _storage = credentialStorage;
   final PinAttemptLimiter _limiter;
 
   Future<void> setAuthType(AuthType type) async {

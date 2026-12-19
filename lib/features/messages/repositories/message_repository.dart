@@ -126,7 +126,9 @@ class MessageRepository {
     // in the inbox. Matching on rowid guarantees exactly one row per thread.
     final pageLimit = limit == null
         ? ''
-        : ' LIMIT $limit${offset != null ? ' OFFSET $offset' : ''}';
+        : offset == null
+        ? ' LIMIT ?'
+        : ' LIMIT ? OFFSET ?';
 
     final query =
         '''
@@ -180,7 +182,11 @@ class MessageRepository {
       ORDER BY page.is_pinned DESC, page.last_ts DESC
     ''';
 
-    final maps = await db.rawQuery(query, restrictToThreadIds);
+    final maps = await db.rawQuery(query, [
+      ...?restrictToThreadIds,
+      if (limit != null) limit,
+      if (limit != null && offset != null) offset,
+    ]);
 
     final threads = <MessageThread>[];
     for (var map in maps) {

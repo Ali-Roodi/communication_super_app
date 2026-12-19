@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Process
 import android.telecom.TelecomManager
 import android.util.Log
 
@@ -99,7 +100,7 @@ class MissedCallNotificationReceiver : BroadcastReceiver() {
         val pending = intent.getParcelableExtra<PendingIntent>(
             EXTRA_CLEAR_MISSED_CALLS_INTENT,
         )
-        if (pending != null) clearIntent = pending
+        if (pending?.creatorUid == Process.SYSTEM_UID) clearIntent = pending
 
         // -1 means "the broadcast did not say", which telecom uses for the
         // refresh it sends on boot; 0 is an explicit "there are none left".

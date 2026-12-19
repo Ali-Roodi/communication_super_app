@@ -2,6 +2,10 @@
 
 Part of the architecture notes for this repo. Index and the rules that apply everywhere: [`DEVELOPER_GUIDE.md`](../DEVELOPER_GUIDE.md).
 
+The Dart and Kotlin workers generate claim tokens with platform-backed secure randomness. `BootReceiver` is private to the app and receives the protected boot and package-replaced broadcasts from Android to re-arm SMS and reminder alarms.
+
+Release device evidence (1405/09/20). Huawei ART-L29 on EMUI 10.1 re-armed a pending SMS after replacing the signed APK with `adb install -r`. After a full restart it kept the pending row, and `MainActivity` re-armed it when the user opened the app. Before opening the app, the alarm was absent with Android reporting the user unlocked. The same release re-armed on boot on the API 37 emulator. The Huawei boot delivery condition remains open. See [device evidence](../FINAL_DEVICE_TESTS.md).
+
 ### Scheduled messages
 
 **UI: one sheet, no screen.** Long-pressing send (or «زمان‌بندی ارسال» in the «+» sheet) opens `showScheduleSendSheet` — quick times, a full date/time pick, then «تکرار» / «پراکندگی زمان ارسال» / «پایان تکرار». It only *returns* a `ScheduleChoice`; the composer then shows a banner and the send button becomes `schedule_send`, and the row is written when send is pressed — the Google Messages flow. There is deliberately **no** separate scheduling screen (the old `ScheduleMessageScreen` was deleted); rescheduling from the bubble sheet or the schedules list re-opens the same sheet seeded via `ScheduleChoice.fromMessage`.

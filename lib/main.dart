@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -19,6 +20,10 @@ import 'features/settings/bloc/settings_bloc.dart';
 import 'features/settings/bloc/settings_state.dart';
 
 void main() async {
+  if (kReleaseMode) {
+    // The SMS and contacts pipelines can print private data while debugging.
+    debugPrint = (String? message, {int? wrapWidth}) {};
+  }
   // Before anything else: a binary built from a flavor this code does not know
   // must not start with a guessed feature set. See [AppEdition].
   AppEdition.verifyBuildFlavor();

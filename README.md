@@ -19,8 +19,9 @@ and SQLCipher for storage. No backend.
 
 ## Build
 
-Requirements: Flutter (Dart SDK ^3.10.1), the Android SDK, JDK 21 (for the
-release scripts and the Windows tool).
+Requirements: Android 10 or later on the device. Development uses Flutter
+(Dart SDK ^3.10.1), the Android SDK and JDK 21 for the release scripts and the
+Windows tool.
 
 ```bash
 flutter pub get

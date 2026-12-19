@@ -1,4 +1,5 @@
 import 'package:bloc_test/bloc_test.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 
@@ -21,6 +22,29 @@ void main() {
   AuthBloc build() => AuthBloc(repo);
 
   group('CheckAuthStatus', () {
+    blocTest<AuthBloc, AuthState>(
+      'a credential storage failure keeps the app locked and allows retry',
+      build: build,
+      act: (bloc) async {
+        when(
+          () => repo.getAuthType(),
+        ).thenThrow(PlatformException(code: 'Unexpected error'));
+        final failed = bloc.stream.firstWhere((s) => s is AuthUnauthenticated);
+        bloc.add(const CheckAuthStatus());
+        await failed;
+        when(() => repo.getAuthType()).thenAnswer((_) async => AuthType.pin);
+        when(() => repo.isAuthenticated()).thenAnswer((_) async => false);
+        bloc.add(const CheckAuthStatus());
+      },
+      expect: () => [
+        const AuthLoading(),
+        isA<AuthUnauthenticated>().having((s) => s.error, 'error', isNotNull),
+        const AuthLoading(),
+        const AuthSet(AuthType.pin),
+      ],
+      verify: (_) => verifyNever(() => repo.isAuthSkipped()),
+    );
+
     blocTest<AuthBloc, AuthState>(
       'emits AuthNotSet when no auth type is configured (setup not skipped)',
       setUp: () {

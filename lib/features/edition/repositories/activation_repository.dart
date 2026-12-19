@@ -3,6 +3,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'package:communication_super_app/core/constants/app_constants.dart';
 import 'package:communication_super_app/core/edition/activation_code.dart';
+import 'package:communication_super_app/core/services/credential_storage.dart';
 import '../services/device_identity_service.dart';
 
 /// Device-bound activation for one direct-distribution edition.
@@ -18,7 +19,7 @@ class ActivationRepository {
     DeviceIdentityService? identity,
     FlutterSecureStorage? storage,
   }) : _identity = identity ?? DeviceIdentityService(),
-       _storage = storage ?? const FlutterSecureStorage();
+       _storage = storage ?? credentialStorage;
 
   final ActivationTarget target;
   final DeviceIdentityService _identity;

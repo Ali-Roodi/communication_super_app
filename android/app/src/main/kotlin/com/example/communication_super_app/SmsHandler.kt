@@ -472,9 +472,7 @@ class SmsHandler(
             // posted as a notification from a sender the user has no reason to
             // doubt. The manifest twin (`IncomingSmsReceiver`) has always been
             // declared with this permission; the dynamic one had not.
-            val smsFilter = IntentFilter("android.provider.Telephony.SMS_RECEIVED").apply {
-                priority = 999 // High priority
-            }
+            val smsFilter = IntentFilter(Telephony.Sms.Intents.SMS_RECEIVED_ACTION)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 context.registerReceiver(
                     smsReceiver,
@@ -890,29 +888,33 @@ class SmsHandler(
             )
         }
         val byId = HashMap<Long, Map<String, Any?>>(ids.size)
-        val selection = "${Telephony.Sms._ID} IN (${ids.joinToString(",")})"
-        context.contentResolver.query(uri, projection, selection, null, null)
-            ?.use { c ->
-                val idIdx = c.getColumnIndexOrThrow(Telephony.Sms._ID)
-                val addrIdx = c.getColumnIndexOrThrow(Telephony.Sms.ADDRESS)
-                val bodyIdx = c.getColumnIndexOrThrow(Telephony.Sms.BODY)
-                val dateIdx = c.getColumnIndexOrThrow(Telephony.Sms.DATE)
-                val subIdx = c.getColumnIndex(Telephony.Sms.SUBSCRIPTION_ID)
-                val hiding = HiddenNumbers.any(context)
-                while (c.moveToNext()) {
-                    if (hiding && HiddenSms.concerns(context, c.getString(addrIdx), c.getString(bodyIdx))) continue
-                    val id = c.getLong(idIdx)
-                    val subscriptionId =
-                        if (subIdx >= 0 && !c.isNull(subIdx)) c.getInt(subIdx) else null
-                    byId[id] = mapOf(
-                        "id" to id,
-                        "address" to (c.getString(addrIdx) ?: ""),
-                        "body" to (c.getString(bodyIdx) ?: ""),
-                        "date" to c.getLong(dateIdx),
-                        "subscriptionId" to subscriptionId?.takeIf { it >= 0 },
-                    )
+        val hiding = HiddenNumbers.any(context)
+        for (page in ids.chunked(500)) {
+            val markers = List(page.size) { "?" }.joinToString(",")
+            val selection = "${Telephony.Sms._ID} IN ($markers)"
+            val arguments = page.map(Long::toString).toTypedArray()
+            context.contentResolver.query(uri, projection, selection, arguments, null)
+                ?.use { c ->
+                    val idIdx = c.getColumnIndexOrThrow(Telephony.Sms._ID)
+                    val addrIdx = c.getColumnIndexOrThrow(Telephony.Sms.ADDRESS)
+                    val bodyIdx = c.getColumnIndexOrThrow(Telephony.Sms.BODY)
+                    val dateIdx = c.getColumnIndexOrThrow(Telephony.Sms.DATE)
+                    val subIdx = c.getColumnIndex(Telephony.Sms.SUBSCRIPTION_ID)
+                    while (c.moveToNext()) {
+                        if (hiding && HiddenSms.concerns(context, c.getString(addrIdx), c.getString(bodyIdx))) continue
+                        val id = c.getLong(idIdx)
+                        val subscriptionId =
+                            if (subIdx >= 0 && !c.isNull(subIdx)) c.getInt(subIdx) else null
+                        byId[id] = mapOf(
+                            "id" to id,
+                            "address" to (c.getString(addrIdx) ?: ""),
+                            "body" to (c.getString(bodyIdx) ?: ""),
+                            "date" to c.getLong(dateIdx),
+                            "subscriptionId" to subscriptionId?.takeIf { it >= 0 },
+                        )
+                    }
                 }
-            }
+        }
         // Hand them back in the caller's order — a row deleted between the id
         // query and this one simply drops out.
         return ids.mapNotNull(byId::get)

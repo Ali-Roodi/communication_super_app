@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../bloc/auth_bloc.dart';
+import '../bloc/auth_event.dart';
 import '../bloc/auth_state.dart';
 import 'pin_auth_screen.dart';
 import 'auth_choice_screen.dart';
@@ -42,6 +43,31 @@ class AuthWrapperScreen extends StatelessWidget {
 
         if (state is AuthSet) {
           return const PinAuthScreen();
+        }
+
+        if (state is AuthUnauthenticated && state.error != null) {
+          return Scaffold(
+            body: SafeArea(
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(state.error!, textAlign: TextAlign.center),
+                      const SizedBox(height: 16),
+                      FilledButton(
+                        onPressed: () => context.read<AuthBloc>().add(
+                          const CheckAuthStatus(),
+                        ),
+                        child: const Text('دوباره تلاش کنید'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
         }
 
         if (state is AuthAuthenticated) {

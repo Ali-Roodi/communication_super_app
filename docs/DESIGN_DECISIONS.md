@@ -142,16 +142,17 @@ is in `archive/REFACTORING_ROADMAP.md`.
 
 ---
 
-### D11 — Two APKs, one applicationId, one signing key
-**Decision:** the commercial and organization editions are Gradle flavors of one
-codebase with the same package and key; the inter-organizational edition is the
-commercial APK unlocked by an activation code. The organization versionCode is
-`2_000_000_000 + N`.
-**Why:** a store decides «نصب است» by package name, so every edition must share
-it; the versionCode band is then what keeps a store from ever "updating" an
-organization phone to the commercial build.
-**Trade-off:** once the organization APK is on a phone, the commercial one cannot
-be installed over it without an uninstall. See `architecture/editions.md`.
+### D11 — Three APKs, one applicationId, one signing key
+**Decision.** Each edition has a Gradle flavor. The commercial APK has no
+activation path. The direct editions activate on first launch, with a `5-5`
+code field in the inter-organizational APK. For the same `N`, their versionCodes
+are `2_000_000_000 + N - 1` and `2_000_000_000 + N`.
+**Why.** The shared package gives Android a single app identity. The direct
+versionCode band makes Android reject ordinary commercial APK updates over
+either edition.
+**Trade-off.** Editions share an installation slot. The pre-release delivery
+assumes a clean install and does not migrate old credential data. See
+`architecture/editions.md`.
 
 ---
 

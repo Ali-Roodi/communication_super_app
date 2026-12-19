@@ -84,9 +84,10 @@ removes its copy when the peer's deletion confirmation is processed.
 ### The one outbound connection: crash reporting
 
 `CrashReporting` (pure-Dart `sentry`) sends crash reports only when a DSN was
-compiled in **and** the user turned «تشخیص خطا» on. Every string is redacted
-(runs of 4+ digits replaced), no message content, no screenshots. The
-organization build compiles it out (`CrashReporting.isAvailable`).
+compiled in **and** the user turned «تشخیص خطا» on. `diagnosticEvent` builds a
+fresh event from the exception type, stack locations and release metadata.
+It omits free-form messages, frame variables and breadcrumbs. The organization
+build disables reporting (`CrashReporting.isAvailable`).
 
 ## 2. Resilience at the boundaries
 

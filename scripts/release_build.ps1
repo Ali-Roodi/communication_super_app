@@ -174,20 +174,38 @@ $anchors = Get-Content -Raw (Join-Path $repo "lib\features\keybank\services\trus
 $devMatch = [regex]::Match($anchors, "_development =\s*'([0-9a-f]{64})")
 if (-not $devMatch.Success) { throw "cannot read the development authority from trust_anchors.dart - trust anchors UNVERIFIED" }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
+function Read-ApkEntryText($entry) {
+    $stream = $entry.Open()
+    $buffer = New-Object System.IO.MemoryStream
+    try {
+        $stream.CopyTo($buffer)
+        # Latin-1 maps each byte to a character without changing ASCII markers.
+        return [System.Text.Encoding]::GetEncoding(28591).GetString($buffer.ToArray())
+    } finally {
+        $buffer.Dispose()
+        $stream.Dispose()
+    }
+}
+
 $zip = [System.IO.Compression.ZipFile]::OpenRead($apk)
 try {
     $entry = $zip.GetEntry("lib/arm64-v8a/libapp.so")
     if ($null -eq $entry) { throw "libapp.so not found in the APK - trust anchors UNVERIFIED" }
-    $stream = $entry.Open()
-    $buffer = New-Object System.IO.MemoryStream
-    try { $stream.CopyTo($buffer) } finally { $stream.Dispose() }
-    # Latin-1 maps every byte to one char, so an ASCII marker is found as is.
-    $libapp = [System.Text.Encoding]::GetEncoding(28591).GetString($buffer.ToArray())
+    $libapp = Read-ApkEntryText $entry
+    if ($libapp.Contains($devMatch.Groups[1].Value)) {
+        throw "REFUSING THIS APK: it trusts the DEVELOPMENT key-bank authority. Rebuild without HAMRESAN_DEV_ANCHOR."
+    }
+    Write-Host "Trust anchors OK - no development authority." -ForegroundColor Green
+
+    $dexEntries = @($zip.Entries | Where-Object { $_.FullName -cmatch '^classes[0-9]*\.dex$' })
+    if ($dexEntries.Count -eq 0) { throw 'Android DEX files not found - credential cipher UNVERIFIED.' }
+    foreach ($dex in $dexEntries) {
+        if ((Read-ApkEntryText $dex) -cmatch 'AES/CBC/PKCS[57]Padding') {
+            throw "REFUSING THIS APK: legacy Android CBC in $($dex.FullName)."
+        }
+    }
+    Write-Host "Credential cipher check OK - no legacy CBC in Android DEX." -ForegroundColor Green
 } finally { $zip.Dispose() }
-if ($libapp.Contains($devMatch.Groups[1].Value)) {
-    throw "REFUSING THIS APK: it trusts the DEVELOPMENT key-bank authority. Rebuild without HAMRESAN_DEV_ANCHOR."
-}
-Write-Host "Trust anchors OK - no development authority." -ForegroundColor Green
 
 # --- signature check --------------------------------------------------------
 # android/key.properties is gitignored, so a fresh clone signs the RELEASE

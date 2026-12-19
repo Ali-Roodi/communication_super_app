@@ -4,6 +4,8 @@ Part of the architecture notes for this repo. Index and the rules that apply eve
 
 ### SMS pipeline
 
+The manifest and live SMS receivers both require the platform's `BROADCAST_SMS` permission. They use default broadcast priority and keep the live-versus-cold receiver guard. Import queries bind SMS IDs in batches of at most 500 and return rows in the same order as the requested IDs.
+
 **Receiving:**
 1. The manifest declares `SmsDeliverReceiver` (`SMS_DELIVER`, sent only to the default SMS app, writes to `content://sms`) and `IncomingSmsReceiver` (`SMS_RECEIVED`, works with the app dead). While the app is alive `SmsHandler.kt` also registers a dynamic `SMS_RECEIVED` receiver.
 2. Cover text is removed (`CoverText.uncover`), then hidden numbers, `#E:` packets, blocked numbers and «فهرست سیاه و سفید» are sorted out.

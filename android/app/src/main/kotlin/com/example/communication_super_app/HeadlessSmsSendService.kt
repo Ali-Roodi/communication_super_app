@@ -4,6 +4,7 @@ import android.app.Service
 import android.content.Intent
 import android.os.IBinder
 import android.telephony.SmsManager
+import android.telephony.TelephonyManager
 import android.util.Log
 
 /**
@@ -15,21 +16,25 @@ import android.util.Log
 class HeadlessSmsSendService : Service() {
     companion object {
         private const val TAG = "HeadlessSmsSend"
+        private val supportedSchemes = setOf("sms", "smsto", "mms", "mmsto")
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         try {
-            val text = intent?.getStringExtra(Intent.EXTRA_TEXT)
-            val recipient = intent?.data?.schemeSpecificPart
+            if (intent?.action != TelephonyManager.ACTION_RESPOND_VIA_MESSAGE) return START_NOT_STICKY
+            val destination = intent.data ?: return START_NOT_STICKY
+            if (destination.scheme !in supportedSchemes) return START_NOT_STICKY
+            val text = intent.getStringExtra(Intent.EXTRA_TEXT)
+            val recipient = destination.schemeSpecificPart
             if (!text.isNullOrBlank() && !recipient.isNullOrBlank() &&
                 NumberLists.allows(this, recipient, NumberListRules.Channel.SMS_OUT)
             ) {
                 @Suppress("DEPRECATION")
                 val smsManager = SmsManager.getDefault()
                 smsManager.sendTextMessage(recipient, null, text, null, null)
-                Log.d(TAG, "Respond-via-message sent to $recipient")
+                Log.d(TAG, "Respond-via-message sent")
             }
         } catch (e: Exception) {
             Log.e(TAG, "Respond-via-message failed: ${e.message}", e)
@@ -38,4 +43,5 @@ class HeadlessSmsSendService : Service() {
         }
         return START_NOT_STICKY
     }
+
 }

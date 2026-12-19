@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'auth_event.dart';
 import 'auth_state.dart';
@@ -50,23 +51,28 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     CheckAuthStatus event,
     Emitter<AuthState> emit,
   ) async {
+    if (state is AuthLoading) return;
     emit(const AuthLoading());
-    final authType = await _repository.getAuthType();
-    if (authType == AuthType.none) {
-      // Auth is OPTIONAL: a user who chose «ادامه بدون رمز» (or removed the
-      // PIN from Settings) goes straight in — no re-prompt on every launch.
-      if (await _repository.isAuthSkipped()) {
-        emit(const AuthAuthenticated());
-      } else {
-        emit(const AuthNotSet());
-      }
-    } else {
-      final isAuthenticated = await _repository.isAuthenticated();
-      if (isAuthenticated) {
+    try {
+      final authType = await _repository.getAuthType();
+      if (authType == AuthType.none) {
+        // A user who chose to continue without a PIN is not prompted again.
+        if (await _repository.isAuthSkipped()) {
+          emit(const AuthAuthenticated());
+        } else {
+          emit(const AuthNotSet());
+        }
+      } else if (await _repository.isAuthenticated()) {
         emit(const AuthAuthenticated());
       } else {
         emit(await _lockedState(authType));
       }
+    } on PlatformException {
+      emit(
+        const AuthUnauthenticated(
+          error: 'خواندن اطلاعات ورود ممکن نشد. دوباره تلاش کنید.',
+        ),
+      );
     }
   }
 

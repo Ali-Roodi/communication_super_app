@@ -15,11 +15,8 @@ import '../edition/app_edition.dart';
 /// stream it captures by default. So the integration is deliberately narrow:
 ///
 /// * it is **off** unless a DSN was compiled in *and* the user opted in;
-/// * every string that reaches the wire is run through [_scrub], which redacts
-///   any run of four or more digits (every phone number, OTP and card number
-///   in one rule) — belt and braces on top of the rules below;
-/// * log/console breadcrumbs are dropped whole, because `debugPrint` in this
-///   codebase legitimately prints bodies while debugging;
+/// * reports include exception types and stack locations. Free-form messages,
+///   breadcrumbs and frame variables can contain user data and are omitted;
 /// * PII, screenshots and the view hierarchy are all off — a screenshot of
 ///   this app is a screenshot of someone's inbox.
 ///
@@ -90,9 +87,8 @@ class CrashReporting {
           // here means route names and timings tied to a conversation.
           options.tracesSampleRate = 0;
           options.sendDefaultPii = false;
-          options.maxBreadcrumbs = 20;
-          options.beforeBreadcrumb = _beforeBreadcrumb;
-          options.beforeSend = _beforeSend;
+          options.maxBreadcrumbs = 0;
+          options.beforeSend = (event, _) => diagnosticEvent(event);
         },
         appRunner: () async {
           // `sentry` (unlike `sentry_flutter`) installs no Flutter integrations,
@@ -124,56 +120,49 @@ class CrashReporting {
     }
   }
 
-  /// Drops the breadcrumb categories that can carry user content, and scrubs
-  /// what is left.
-  static Breadcrumb? _beforeBreadcrumb(Breadcrumb? crumb, Hint hint) {
-    if (crumb == null) return null;
-    final category = crumb.category ?? '';
-    if (category == 'console' || category == 'http' || category == 'query') {
-      return null;
-    }
-    final message = crumb.message;
-    return Breadcrumb(
-      message: message == null ? null : _scrub(message),
-      category: crumb.category,
-      type: crumb.type,
-      level: crumb.level,
-      timestamp: crumb.timestamp,
-      // Breadcrumb data is arbitrary and unaudited — the safest shape is none.
-      data: const <String, dynamic>{},
+  @visibleForTesting
+  static SentryEvent? diagnosticEvent(SentryEvent event) {
+    final exceptions = event.exceptions;
+    if (exceptions == null || exceptions.isEmpty) return null;
+    return SentryEvent(
+      eventId: event.eventId,
+      timestamp: event.timestamp,
+      release: event.release,
+      dist: event.dist,
+      environment: event.environment,
+      platform: event.platform,
+      level: event.level,
+      sdk: event.sdk,
+      debugMeta: event.debugMeta,
+      exceptions: [
+        for (final exception in exceptions)
+          SentryException(
+            type: exception.type,
+            value: '',
+            module: exception.module,
+            stackTrace: _stackLocations(exception.stackTrace),
+          ),
+      ],
     );
   }
 
-  static FutureOr<SentryEvent?> _beforeSend(SentryEvent event, Hint hint) {
-    return event
-      ..request = null
-      ..user = null
-      ..serverName = null
-      ..exceptions = event.exceptions
-          ?.map(
-            (e) => SentryException(
-              type: e.type,
-              value: _scrub(e.value ?? ''),
-              module: e.module,
-              stackTrace: e.stackTrace,
-              mechanism: e.mechanism,
-              threadId: e.threadId,
-            ),
-          )
-          .toList()
-      ..message = event.message == null
-          ? null
-          : SentryMessage(
-              _scrub(event.message!.formatted),
-              template: event.message!.template,
-            );
+  static SentryStackTrace? _stackLocations(SentryStackTrace? trace) {
+    if (trace == null) return null;
+    return SentryStackTrace(
+      frames: [
+        for (final frame in trace.frames)
+          SentryStackFrame(
+            fileName: frame.fileName,
+            function: frame.function,
+            module: frame.module,
+            lineNo: frame.lineNo,
+            colNo: frame.colNo,
+            inApp: frame.inApp,
+            package: frame.package,
+            instructionAddr: frame.instructionAddr,
+            imageAddr: frame.imageAddr,
+          ),
+      ],
+    );
   }
-
-  /// Redacts anything that looks like a number a person owns.
-  ///
-  /// Four digits is the threshold because that is where PINs, OTPs and the
-  /// shortest useful fragment of a phone number start; below it the digits are
-  /// line numbers and error codes worth keeping.
-  static String _scrub(String input) =>
-      input.replaceAll(RegExp(r'[\d۰-۹٠-٩]{4,}'), '[redacted]');
 }

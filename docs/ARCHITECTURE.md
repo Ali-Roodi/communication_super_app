@@ -77,12 +77,13 @@ A widget never touches a repository or a channel; a BLoC never builds UI.
 
 ## 4. Editions
 
-One codebase, **two APKs** (Gradle flavors `commercial` and `organization`), one
-applicationId and one signing key. The inter-organizational edition is the
-commercial APK unlocked by an activation code. The organization APK has a
-versionCode band two billion above the store build, so a store can never replace
-it. Edition-specific code branches on compile-time constants
-(`kOrganizationBuild`), so the other edition's code is absent, not just hidden.
+One codebase produces three APKs (`commercial`, `interOrganization` and
+`organization`) with one applicationId and one release signing key. Commercial
+opens directly without edition activation. Both directly distributed editions
+open at device activation on clean install. For a build number `N`, their
+versionCodes are `2_000_000_000 + N - 1` and `2_000_000_000 + N`. Android rejects
+a lower-version commercial update over either one. Edition gates derive from
+compile-time flavor constants. All three builds require Android 10 (API 29).
 Everything secure — the secure section, encrypted SMS and groups, the key bank,
 the hidden phonebook, the device check, intruder photos, cover text — is in
 `architecture/editions.md`.

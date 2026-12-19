@@ -6,6 +6,27 @@ listed here — their story is in the git history and the area notes under
 
 ## Open
 
+### Release security and device coverage — 1405/09/20
+
+- The three shipping APKs were scanned locally with MobSF 4.6.9. Each scored
+  60/100, with zero High findings, 12 warnings and one permission hotspot. The
+  original PDFs scored 49/100 and cover older APKs. The current report's
+  21 string candidates match across flavors and trace to Bouncy Castle public
+  parameters, a Base32 alphabet and data in the packaged SQLCipher library.
+- The current manifest warnings cover Android's SMS/Telecom/ProfileInstaller
+  integration. The current code warnings include raw SQL, RNG, logs and
+  dependency heuristics. The independent black-box assessment and the security
+  reviewer's disposition of the Dart AOT hardening flags remain open.
+- MMS download and display are outside the current app's feature set. Android
+  requires the protected WAP receiver to grant the SMS role. Small pictures in
+  Hamresan travel as its own multipart SMS format.
+- **Huawei ART-L29 / EMUI 10.1.** On build `2000000212`, a planned SMS stayed
+  queued across a restart. `AlarmManager` had no alarm for it until the app was
+  opened. An in-place package replacement and the API 37 emulator boot both
+  re-armed before launch. The Huawei delivery condition is still unresolved.
+- See [device runs](FINAL_DEVICE_TESTS.md) for results by APK and prerequisites
+  for the remaining hardware cases.
+
 ### Found in the two-phone test of 1405/08/13 (Samsung A33 ↔ Huawei ART-L29)
 - **A group message with one refused recipient reads as failed.** The other recipient gets it, yet the
   bubble says «ارسال نشد · برای تلاش مجدد ضربه بزنید». What a retry does to those who already got it was

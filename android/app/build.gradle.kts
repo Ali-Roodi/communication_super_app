@@ -77,7 +77,7 @@ android {
         applicationId = "ir.hamrasan.app"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = flutter.minSdkVersion
+        minSdk = maxOf(29, flutter.minSdkVersion)
         targetSdk = flutter.targetSdkVersion
         // Both come from android/local.properties, which the Flutter tool
         // rewrites on every build: `--build-number` sets flutter.versionCode
@@ -176,7 +176,7 @@ android {
 
                 // Spelled out rather than left to AGP's defaults, which picked
                 // v2 ONLY here (verified with `apksigner verify --print-certs`).
-                //  - v1 (JAR signing) is dead weight at minSdk 24: only ≤23
+                //  - v1 (JAR signing) is dead weight at minSdk 29: only ≤23
                 //    reads it, and its META-INF entries are what make an APK
                 //    look like an old repackaged one.
                 //  - v3 is what makes signing-key ROTATION possible later. If

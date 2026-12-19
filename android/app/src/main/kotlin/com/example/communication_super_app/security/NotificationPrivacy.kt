@@ -21,12 +21,8 @@ import com.example.communication_super_app.reminders.CallReminders
  * here — `PIN is set && the switch is on` — on every launch and on every change
  * (`NotificationPrivacySync` on the Dart side).
  *
- * Until Dart has written it once (the first launch after the update that
- * introduced it) the answer falls back to "is there an app PIN at all", read
- * from the presence of the PIN entry in `flutter_secure_storage`'s file. Only
- * the entry's *name* is looked at, never its value, and the fallback agrees
- * with the switch's default (on), so a protected app is never announced in
- * clear during that window.
+ * Until Dart has written it once, hide content. This also covers a process
+ * that receives notifications before the credential migration has run.
  *
  * A card that names anybody carries [revealing] in its extras, so that
  * [privatizeActive] can find it again and fold it when the app locks.
@@ -35,14 +31,6 @@ object NotificationPrivacy {
     private const val TAG = "NotificationPrivacy"
     private const val FILE = "app_lock_prefs"
     private const val KEY_HIDE = "hide_notification_content"
-
-    /** `flutter_secure_storage` 9.x: file and key-name prefix it writes under. */
-    private const val SECURE_STORAGE_FILE = "FlutterSecureStorage"
-    private const val SECURE_STORAGE_PREFIX =
-        "VGhpcyBpcyB0aGUgcHJlZml4IGZvciBhIHNlY3VyZSBzdG9yYWdlCg"
-
-    /** Mirrors `AppConstants.pinKey`. */
-    private const val PIN_KEY = "app_pin"
 
     /** Extras key on a card that shows content: its kind, [KIND_SMS] or
      *  [KIND_MISSED_CALL]. */
@@ -62,12 +50,7 @@ object NotificationPrivacy {
     /** The switch: a PIN is set and «پنهان کردن محتوای اعلان‌ها» is on. */
     fun switchedOn(context: Context): Boolean = try {
         val prefs = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
-        if (prefs.contains(KEY_HIDE)) {
-            prefs.getBoolean(KEY_HIDE, true)
-        } else {
-            context.getSharedPreferences(SECURE_STORAGE_FILE, Context.MODE_PRIVATE)
-                .contains("${SECURE_STORAGE_PREFIX}_$PIN_KEY")
-        }
+        prefs.getBoolean(KEY_HIDE, true)
     } catch (e: Exception) {
         Log.w(TAG, "switch read failed: ${e.javaClass.simpleName}")
         // Failing towards privacy: a card that says too little is a nuisance,

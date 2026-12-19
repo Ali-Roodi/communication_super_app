@@ -173,6 +173,18 @@ if [[ "$dev_hits" != "0" ]]; then
 fi
 echo "Trust anchors OK - no development authority."
 
+# Verify all Android DEX entries, including multidex dependencies.
+if ! unzip -tq "$apk" 'classes*.dex' >/dev/null; then
+  echo "Android DEX files missing or unreadable - credential cipher UNVERIFIED." >&2
+  exit 1
+fi
+cbc_hits="$(unzip -p "$apk" 'classes*.dex' | grep -a -c -E 'AES/CBC/PKCS[57]Padding' || true)"
+if [[ "$cbc_hits" != "0" ]]; then
+  echo "REFUSING THIS APK: legacy Android CBC in DEX." >&2
+  exit 1
+fi
+echo "Credential cipher check OK - no legacy CBC in Android DEX."
+
 # --- signature check --------------------------------------------------------
 # android/key.properties is gitignored, so a fresh clone (or CI without the
 # secret) signs the RELEASE build with the DEBUG key — see

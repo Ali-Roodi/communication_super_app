@@ -39,12 +39,11 @@ direct edition. Android refuses the lower code on a release install. Only
 same source revision for the one-code gap. The range check in Gradle keeps the
 bands disjoint and the organization code at or below 2,100,000,000.
 
-A new commercial APK ignores an activation previously stored by the
-commercial build. To preserve access to that user's secure section, install
-the inter-organizational APK over the existing install. It reuses the saved
-device-bound code and the existing secure-section data. If a valid code was
-never saved, the first screen asks for one. The organization APK validates
-its own code even when installed over an activated inter-organizational build.
+The first public release expects a clean install after pre-release builds.
+The direct APKs ask for activation before the app opens. Later upgrades
+using this release's storage format retain activation and local data. The
+organization APK validates its own code when installed over an activated
+inter-organizational build.
 
 The direct editions share the high band and can replace one another if Android
 accepts the new versionCode. Distribute the intended APK to each cohort. Tests
@@ -89,6 +88,9 @@ device on Android 8+. A factory reset requires a new code. Dart and JVM tests
 pin the derivation to the independent reference vectors. The issuer panel can
 generate both targets. The CLI uses `activation <device>` and
 `activation <device> --organization`.
+
+The activation repository and app PIN share `credentialStorage`, which uses
+AES-GCM on Android. See [`DEVELOPER_GUIDE.md`](../DEVELOPER_GUIDE.md).
 
 The offline derivation and app IDs are public and there is no revocation.
 These are existing limits of the compatible activation scheme.
@@ -1296,6 +1298,7 @@ Only the commercial APK goes to a store. Record direct builds below.
 
 | Date | versionCode | versionName | Handed to |
 |---|---|---|---|
+| 1405/09/18 | 2000000212 / 2000000213 | 1.0.0-inter / 1.0.0-org | Local signed security-review builds for clean installation. The Android DEX check passed without the legacy CBC cipher. |
 | 1405/09/18 | 2000000211 / 2000000212 | 1.0.0-inter / 1.0.0-org | Signed local test builds from the working tree. |
 | 1405/09/11 | 2000000211 | 1.0.0-org | Prepared for mentor review. Signed release verified from the working tree on `21d157d`. |
 | — | — | — | none yet (2000000165 built 1405/07/25, `e0e7994`; 2000000176 built 1405/08/05 with the activation gate; 2000000194 built 1405/08/13, `065d201`; 2000000200 built 1405/08/13, `07a42c2`; 2000000203 built 1405/08/15, `2618e61`, for the delivery folder; 2000000207 built 1405/08/20 from the working tree on `b495723` with the mentor's eight secure-messaging changes, installed over 203 on the Samsung with its data kept; none handed out yet) |

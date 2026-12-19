@@ -23,6 +23,7 @@ Part of the architecture notes for this repo. Index and the rules that apply eve
 - **Contact names are the caller's half.** They live in the device address book, not in any column, so the screen matches them over the whole book and passes the ids in as `alsoThreadIds`; that is what makes a thread findable by name before it has been paged in.
 - **A compact template payload is admitted unconditionally** by the prefilter and settled on `TemplateWire.displayText` — the payload carries the answers but none of the template's prose, so the prefilter would otherwise reject a row whose rendered text plainly matches.
 - `searchThreads` renders its hits *through* `getAllThreads(restrictToThreadIds:)` rather than a second query, so the last-message pick and the unread count cannot drift.
+- Thread IDs, search terms and page bounds are bound SQL arguments. Page SQL varies only with the filters and the number of placeholders.
 - The inbox search field is debounced and token-guarded, and while a query is live the list is **not** paged (`_onScroll` bails): search results are one answered query, not a page of the inbox.
 
 ### A sender that cannot be answered

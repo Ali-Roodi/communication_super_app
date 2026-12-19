@@ -10,24 +10,20 @@ void main() {
   );
 
   testWidgets('a lockout counts down and disappears', (tester) async {
+    final clock = tester.binding.clock;
     await tester.pumpWidget(
       host(
         PinErrorText(
-          lockedUntil: DateTime.now().add(const Duration(milliseconds: 1500)),
+          now: clock.now,
+          lockedUntil: clock.now().add(const Duration(milliseconds: 1500)),
         ),
       ),
     );
     expect(find.textContaining('۲ ثانیه'), findsOneWidget);
 
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 1100)),
-    );
     await tester.pump(const Duration(seconds: 1));
     expect(find.textContaining('۱ ثانیه'), findsOneWidget);
 
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 700)),
-    );
     await tester.pump(const Duration(seconds: 1));
     expect(find.textContaining('ثانیه'), findsNothing);
   });

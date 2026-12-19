@@ -132,7 +132,7 @@ deletion. The main database is still at version 1.
 ## Build and config files
 
 - `pubspec.yaml` — dependencies; `default-flavor: commercial`.
-- `android/app/build.gradle.kts` — the two flavors, the shared applicationId and
-  signing key, the organization versionCode band.
+- `android/app/build.gradle.kts` — the three flavors, the shared applicationId
+  and signing key, API 29 minimum, and the versionCode band for direct builds.
 - `analysis_options.yaml` — `flutter_lints`.
 - `android/key.properties` and the keystore are **never** in git.
